@@ -89,6 +89,7 @@ interface Board {
 /** Display groups, in the order an operator reads them. */
 const GROUPS: { key: string; label: string; statuses: string[] }[] = [
   { key: "book", label: "In the book", statuses: ["IN THE BOOK", "BOOK, UNFUNDED"] },
+  { key: "candidates", label: "Live candidates", statuses: ["LIVE CANDIDATE"] },
   { key: "forward", label: "Forward tests", statuses: ["PAPER FORWARD TEST"] },
   { key: "paper", label: "Paper & shadows", statuses: ["PAPER SHADOW", "PAPER, ACTIVE", "ULT BOOK"] },
   { key: "other", label: "Other desks", statuses: ["CLAUDE DESK", "POLYMARKET", "LIVE DEALS"] },
@@ -285,7 +286,12 @@ function StrategyCard({
             {playbook.name}
           </CardTitle>
           {s && (
-            <Badge variant={s.status === "IN THE BOOK" ? "default" : "secondary"}>{s.status}</Badge>
+            <Badge
+              variant={s.status === "IN THE BOOK" ? "default" : s.status === "LIVE CANDIDATE" ? "outline" : "secondary"}
+              className={s.status === "LIVE CANDIDATE" ? "border-primary text-primary" : undefined}
+            >
+              {s.status}
+            </Badge>
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
