@@ -51,6 +51,39 @@ interface Account {
   deals: { symbol?: string; side?: string; closed_quantity?: number; open_quantity?: number; cost_price?: number; market_price?: number; net_profit?: number | null; state?: string; opened_at?: string }[];
   realized_today: number;
   history: Day[];
+  detail: Detail | null;
+}
+interface Detail {
+  fetched_at: string;
+  balance: Record<string, number | string | null>;
+  loan_packages: Record<string, number | string | null>[];
+  risk_config: Record<string, number | string | boolean | null>;
+  deals: {
+    deal_id?: string;
+    symbol?: string;
+    side?: string;
+    open_quantity?: number;
+    closed_quantity?: number;
+    average_cost_price?: number | null;
+    break_even_price?: number | null;
+    market_price?: number | null;
+    net_profit?: number | null;
+    margin_status?: string | null;
+    state?: string;
+    created_at?: string;
+  }[];
+  deal_stats: {
+    closed: number;
+    won: number;
+    lost: number;
+    net: number;
+    avg: number | null;
+    avg_win: number | null;
+    avg_loss: number | null;
+    best: number | null;
+    worst: number | null;
+    by_month: { month: string; deals: number; net: number; won: number }[];
+  };
 }
 interface Doc {
   generated_at: string;
@@ -144,6 +177,15 @@ function AccountCard({ account: a }: { account: Account }) {
         </div>
 
         <History days={a.history} currency={a.currency} />
+
+        {a.detail ? (
+          <DetailSection detail={a.detail} currency={a.currency} />
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Balance sheet, loan package and deal history appear after the first off-session read
+            (15:10 and 20:00 on weekdays).
+          </p>
+        )}
 
         {a.positions.length > 0 && (
           <div>
@@ -293,6 +335,120 @@ function History({ days, currency }: { days: Day[]; currency: string }) {
       <div className="flex justify-between text-xs tabular-nums text-muted-foreground">
         <span>equity {money(lo)} – {money(hi)}</span>
         <span>bars: realised P&amp;L per day</span>
+      </div>
+    </div>
+  );
+}
+
+/** What the broker API adds, read off-session (workers/firm_desk/broker_detail). */
+function DetailSection({ detail: d, currency }: { detail: Detail; currency: string }) {
+  const b = d.balance;
+  const n = (k: string) => (typeof b[k] === "number" ? (b[k] as number) : null);
+  const s = d.deal_stats;
+  const pkg = d.loan_packages[0];
+  const r = d.risk_config;
+  const pctOf = (v: unknown) => (typeof v === "number" ? `${+(v * (v < 1 ? 100 : 1)).toFixed(3)}%` : "–");
+  return (
+    <div className="space-y-4 rounded-lg border p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-semibold">Account (from Entrade)</h3>
+        <span className="text-xs text-muted-foreground">
+          read {ict(d.fetched_at)} ICT · off-session, read-only
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <Tile label="NAV" value={money(n("nav"))} sub={`excl. estimated profit ${money(n("nav_exclude_estimated_profit"))}`} />
+        <Tile label="Total cash" value={money(n("total_cash"))} sub={`available ${money(n("available_cash"))}`} />
+        <Tile label="Margin in use" value={money(n("total_secure"))} sub={`deals ${money(n("deal_secure"))} · orders ${money(n("order_secure"))}`} />
+        <Tile label="Withdrawable" value={money(n("max_withdraw"))} sub={`purchasing power ${money(n("purchasing_power"))}`} />
+        <Tile label="Starting cash" value={money(n("init_cash"))} />
+        <Tile label="Receivable" value={money(n("receivable"))} />
+        <Tile label="Overnight hold margin" value={money(n("hold_overnight_secure"))} />
+        <Tile label="Debt" value={money(n("remain_debt"))} className={tone(-(n("remain_debt") ?? 0))} />
+      </div>
+
+      <div className="flex flex-wrap gap-1 text-xs">
+        {pkg && !("error" in pkg) && (
+          <>
+            <Badge variant="outline">package {String(pkg.name ?? pkg.package_id ?? "–")}</Badge>
+            <Badge variant="outline">interest {pctOf(pkg.interest_rate)}</Badge>
+            <Badge variant="outline">trading fee {pctOf(pkg.trading_fee_rate)}</Badge>
+            {pkg.closed_position_fee != null && <Badge variant="outline">closing fee {money(pkg.closed_position_fee as number)}</Badge>}
+          </>
+        )}
+        {r && !("error" in r) && (
+          <>
+            <Badge variant="outline">auto cut-loss {pctOf(r.cut_loss_rate)} (max {pctOf(r.max_cut_loss_rate)})</Badge>
+            <Badge variant="outline">trailing {r.trailing_enabled ? "on" : "off"}</Badge>
+            <Badge variant="outline">default take-profit {r.default_take_profit_enabled ? pctOf(r.default_take_profit_rate) : "off"}</Badge>
+          </>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
+        <Tile label={`Last ${s.closed} closed deals`} value={money(s.net, true)} className={tone(s.net)} sub={currency} />
+        <Tile label="Won / lost" value={`${s.won} / ${s.lost}`} sub={s.closed ? `${Math.round((100 * s.won) / s.closed)}% won` : ""} />
+        <Tile label="Avg deal" value={money(s.avg, true)} className={tone(s.avg)} />
+        <Tile label="Avg win / loss" value={`${money(s.avg_win, true)}`} sub={`loss ${money(s.avg_loss, true)}`} />
+        <Tile label="Best" value={money(s.best, true)} className={tone(s.best)} />
+        <Tile label="Worst" value={money(s.worst, true)} className={tone(s.worst)} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div>
+          <h4 className="mb-1 text-xs font-medium text-muted-foreground">By month</h4>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Month</TableHead>
+                <TableHead className="text-right">Deals</TableHead>
+                <TableHead className="text-right">Won</TableHead>
+                <TableHead className="text-right">Net</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {[...s.by_month].reverse().map((m) => (
+                <TableRow key={m.month}>
+                  <TableCell className="tabular-nums">{m.month}</TableCell>
+                  <TableCell className="text-right tabular-nums">{m.deals}</TableCell>
+                  <TableCell className="text-right tabular-nums">{m.won}</TableCell>
+                  <TableCell className={cn("text-right tabular-nums", tone(m.net))}>{money(m.net, true)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+        <div className="lg:col-span-2">
+          <h4 className="mb-1 text-xs font-medium text-muted-foreground">Deal history (latest {Math.min(50, d.deals.length)})</h4>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Opened</TableHead>
+                <TableHead>Symbol</TableHead>
+                <TableHead>Side</TableHead>
+                <TableHead className="text-right">Qty</TableHead>
+                <TableHead className="text-right">Avg cost</TableHead>
+                <TableHead className="text-right">Break-even</TableHead>
+                <TableHead className="text-right">Net profit</TableHead>
+                <TableHead>State</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {d.deals.slice(0, 50).map((x, i) => (
+                <TableRow key={x.deal_id ?? i}>
+                  <TableCell className="whitespace-nowrap tabular-nums">{ict(x.created_at).slice(0, 17)}</TableCell>
+                  <TableCell>{x.symbol}</TableCell>
+                  <TableCell>{x.side}</TableCell>
+                  <TableCell className="text-right tabular-nums">{(x.closed_quantity ?? 0) + (x.open_quantity ?? 0)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{x.average_cost_price?.toFixed(2) ?? "–"}</TableCell>
+                  <TableCell className="text-right tabular-nums">{x.break_even_price?.toFixed(2) ?? "–"}</TableCell>
+                  <TableCell className={cn("text-right tabular-nums", tone(x.net_profit))}>{money(x.net_profit, true)}</TableCell>
+                  <TableCell>{x.state}{x.margin_status ? ` · ${x.margin_status}` : ""}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       </div>
     </div>
   );
