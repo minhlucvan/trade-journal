@@ -1,15 +1,39 @@
 "use client";
 
-import { Suspense, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
-import { AdherenceReport } from "@/components/adherence-report";
+/**
+ * LOCAL PATCH (FinCAS): playbooks as a strategy desk.
+ *
+ * Upstream draws a playbook as a description, a rule checklist and a rule-adherence report.
+ * FinCAS sleeves are systematic: there is no discretionary rule to grade a trade against, so
+ * the adherence report is replaced by what an operator needs to promote, demote or manage a
+ * strategy -- its live and paper records side by side, per contract, its forward test's
+ * progress against the evidence it was frozen on, its risk terms and its flags.
+ *
+ * The numbers are not computed here. The FinCAS journal sync writes them to
+ * `/strategies.json` from the journal's own trades on every run (libs/journalexport/board.py),
+ * so the page only draws them. A playbook the board does not know (one made by hand) keeps
+ * the upstream look: description and rules.
+ */
+import { Suspense, useMemo, useState } from "react";
+import { ExternalLink, Plus, Trash2 } from "lucide-react";
 import { FilterBar } from "@/components/filter-bar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { postJson, useApi } from "@/lib/use-api";
+import { cn } from "@/lib/utils";
 
 interface Playbook {
   id: string;
@@ -18,6 +42,69 @@ interface Playbook {
   rules: string[];
   tradeCount: number;
 }
+
+interface SideStats {
+  trades: number;
+  won: number;
+  net: number;
+  per_contract: number | null;
+  last20_per_contract: number | null;
+  last20_n: number;
+  last: string;
+  currency: string;
+}
+
+interface Strategy {
+  status: string;
+  description: string;
+  rules: string[];
+  live: SideStats | null;
+  paper: SideStats | null;
+  other: SideStats | null;
+  frozen: {
+    id: string;
+    frozen: string;
+    spec: string;
+    in_sample: Record<string, string | number>;
+    min_forward_trades: number | null;
+    pass: string | null;
+    reject: string | null;
+  } | null;
+  forward: { trades: number; min: number } | null;
+  risk: {
+    weight_pct?: number;
+    session_loss_stop_vnd?: number;
+    overlays?: { type: string; [k: string]: unknown }[];
+  };
+  flags: string[];
+  last: string | null;
+}
+
+interface Board {
+  generated_at: string;
+  basis: string;
+  strategies: Record<string, Strategy>;
+}
+
+/** Display groups, in the order an operator reads them. */
+const GROUPS: { key: string; label: string; statuses: string[] }[] = [
+  { key: "book", label: "In the book", statuses: ["IN THE BOOK", "BOOK, UNFUNDED"] },
+  { key: "forward", label: "Forward tests", statuses: ["PAPER FORWARD TEST"] },
+  { key: "paper", label: "Paper & shadows", statuses: ["PAPER SHADOW", "PAPER, ACTIVE", "ULT BOOK"] },
+  { key: "other", label: "Other desks", statuses: ["CLAUDE DESK", "POLYMARKET", "LIVE DEALS"] },
+  { key: "history", label: "History", statuses: ["RETIRED", "NOT RUN"] },
+];
+const groupOf = (status: string | undefined) =>
+  GROUPS.find((g) => status && g.statuses.includes(status))?.key ?? "custom";
+
+const num = (v: number | null | undefined) =>
+  v == null ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+const tone = (v: number | null | undefined) =>
+  v == null || v === 0 ? "" : v > 0 ? "text-profit" : "text-loss";
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+/** The description without its status tag, which the badge already shows. */
+const bodyOf = (s: Strategy | undefined, fallback: string) =>
+  (s?.description ?? fallback).replace(/^[A-Z ,]+ · /, "");
 
 export default function PlaybooksPage() {
   return (
@@ -29,10 +116,22 @@ export default function PlaybooksPage() {
 
 function Playbooks() {
   const { data, refresh } = useApi<{ playbooks: Playbook[] }>("/api/playbooks");
+  const { data: board } = useApi<Board>("/strategies.json");
+  const [group, setGroup] = useState("all");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [rules, setRules] = useState("");
+
+  const rows = useMemo(
+    () =>
+      (data?.playbooks ?? []).map((p) => ({ playbook: p, strategy: board?.strategies[p.name] })),
+    [data, board],
+  );
+  const visible = rows.filter((r) => group === "all" || groupOf(r.strategy?.status) === group);
+  const counts = Object.fromEntries(
+    GROUPS.map((g) => [g.key, rows.filter((r) => groupOf(r.strategy?.status) === g.key).length]),
+  );
 
   const create = async () => {
     await postJson("/api/playbooks", {
@@ -49,6 +148,12 @@ function Playbooks() {
     setRules("");
     refresh();
   };
+  const remove = async (playbook: Playbook) => {
+    if (confirm(`Delete "${playbook.name}"? Trades keep their data, just lose the link.`)) {
+      await postJson(`/api/playbooks/${playbook.id}`, undefined, "DELETE");
+      refresh();
+    }
+  };
 
   return (
     <div>
@@ -61,59 +166,67 @@ function Playbooks() {
           </Button>
         }
       />
-      <div className="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
-        {data?.playbooks.length === 0 && (
-          <p className="col-span-full py-16 text-center text-sm text-muted-foreground">
-            A playbook is a setup you trade on purpose — name it, write its rules, then tag trades
-            with it and let Reports tell you if it actually pays.
+      <Tabs defaultValue="cards" className="p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <TabsList>
+            <TabsTrigger value="cards">Cards</TabsTrigger>
+            <TabsTrigger value="table">Table</TabsTrigger>
+          </TabsList>
+          <div className="flex flex-wrap gap-1">
+            {[{ key: "all", label: "All" }, ...GROUPS].map((g) => (
+              <Button
+                key={g.key}
+                size="sm"
+                variant={group === g.key ? "secondary" : "ghost"}
+                className="h-8"
+                onClick={() => setGroup(g.key)}
+              >
+                {g.label}
+                <span className="text-muted-foreground tabular-nums">
+                  {g.key === "all" ? rows.length : counts[g.key] ?? 0}
+                </span>
+              </Button>
+            ))}
+          </div>
+          <p className="ml-auto text-xs text-muted-foreground">
+            {board
+              ? `Stats ${board.generated_at} · journal P&L before fees · per contract = net ÷ contracts`
+              : "Stats load from the FinCAS strategy board"}
+            {" · "}
+            <a className="inline-flex items-center gap-1 underline" href="/strategies.html" target="_blank">
+              board <ExternalLink className="h-3 w-3" />
+            </a>
           </p>
-        )}
-        {data?.playbooks.map((playbook) => (
-          <Card key={playbook.id}>
-            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
-              <CardTitle className="text-foreground text-base font-semibold">
-                {playbook.name}
-              </CardTitle>
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                <span className="text-xs text-muted-foreground">{playbook.tradeCount} trades</span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                  onClick={async () => {
-                    if (
-                      confirm(
-                        `Delete "${playbook.name}"? Trades keep their data, just lose the link.`,
-                      )
-                    ) {
-                      await postJson(`/api/playbooks/${playbook.id}`, undefined, "DELETE");
-                      refresh();
-                    }
-                  }}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {playbook.description && (
-                <p className="text-sm text-muted-foreground">{playbook.description}</p>
-              )}
-              {playbook.rules.length > 0 && (
-                <ul className="space-y-1 text-sm">
-                  {playbook.rules.map((rule, index) => (
-                    <li key={index} className="flex min-w-0 gap-2 break-words">
-                      <span className="text-muted-foreground">{index + 1}.</span>
-                      {rule}
-                    </li>
+        </div>
+
+        <TabsContent value="cards">
+          {GROUPS.concat([{ key: "custom", label: "Your playbooks", statuses: [] }]).map((g) => {
+            const items = visible.filter((r) => groupOf(r.strategy?.status) === g.key);
+            if (!items.length) return null;
+            return (
+              <section key={g.key} className="mt-4">
+                <h2 className="mb-2 text-sm font-semibold text-muted-foreground">
+                  {g.label} <span className="tabular-nums">({items.length})</span>
+                </h2>
+                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  {items.map(({ playbook, strategy }) => (
+                    <StrategyCard
+                      key={playbook.id}
+                      playbook={playbook}
+                      strategy={strategy}
+                      onDelete={() => remove(playbook)}
+                    />
                   ))}
-                </ul>
-              )}
-              <AdherenceReport bookId={playbook.id} />
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+                </div>
+              </section>
+            );
+          })}
+        </TabsContent>
+
+        <TabsContent value="table">
+          <BoardTable rows={visible} />
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
@@ -134,9 +247,7 @@ function Playbooks() {
             <Textarea
               value={rules}
               onChange={(event) => setRules(event.target.value)}
-              placeholder={
-                "One rule per line:\nOnly A+ setups\nRisk max 1R\nNo entries after 11:30"
-              }
+              placeholder={"How it trades, one line each:\nOpening range 09:00-09:30\nFlat at 14:30"}
               className="min-h-32"
             />
             <Button onClick={create} disabled={!name}>
@@ -146,5 +257,260 @@ function Playbooks() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function StrategyCard({
+  playbook,
+  strategy,
+  onDelete,
+}: {
+  playbook: Playbook;
+  strategy: Strategy | undefined;
+  onDelete: () => void;
+}) {
+  const s = strategy;
+  const sides = s
+    ? ([
+        ["Live", s.live],
+        ["Paper", s.paper],
+        ["Record", s.other],
+      ] as const).filter(([, v]) => v)
+    : [];
+  return (
+    <Card className="flex flex-col">
+      <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0">
+        <div className="min-w-0 space-y-1">
+          <CardTitle className="truncate text-base font-semibold text-foreground">
+            {playbook.name}
+          </CardTitle>
+          {s && (
+            <Badge variant={s.status === "IN THE BOOK" ? "default" : "secondary"}>{s.status}</Badge>
+          )}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <span className="text-xs text-muted-foreground tabular-nums">{playbook.tradeCount} trades</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+            onClick={onDelete}
+          >
+            <Trash2 />
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-3">
+        <p className="text-sm text-muted-foreground">{bodyOf(s, playbook.description)}</p>
+
+        {sides.length > 0 && (
+          <div className={cn("grid gap-2", sides.length > 1 && "grid-cols-2")}>
+            {sides.map(([label, v]) => (
+              <SidePanel key={label} label={label} side={v!} />
+            ))}
+          </div>
+        )}
+
+        {s?.forward && <ForwardPanel strategy={s} />}
+
+        {s && (s.risk.weight_pct != null || s.risk.session_loss_stop_vnd != null || s.risk.overlays?.length) && (
+          <div className="flex flex-wrap gap-1">
+            {s.risk.weight_pct != null && <Badge variant="outline">weight {s.risk.weight_pct}%</Badge>}
+            {s.risk.session_loss_stop_vnd != null && (
+              <Badge variant="outline">session stop {num(-s.risk.session_loss_stop_vnd)} VND</Badge>
+            )}
+            {s.risk.overlays?.map((o, i) => (
+              <Badge key={i} variant="outline">
+                overlay {o.type}
+              </Badge>
+            ))}
+          </div>
+        )}
+
+        {s && s.flags.length > 0 && (
+          <div className="flex flex-col gap-1">
+            {s.flags.map((f) => (
+              <span
+                key={f}
+                className="rounded-md bg-amber-500/15 px-2 py-1 text-xs text-amber-700 dark:text-amber-300"
+              >
+                {f}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {(s?.rules ?? playbook.rules).length > 0 && (
+          <details className="mt-auto text-sm">
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+              How it trades ({(s?.rules ?? playbook.rules).length})
+            </summary>
+            <ol className="mt-2 space-y-1">
+              {(s?.rules ?? playbook.rules).map((rule, i) => (
+                <li key={i} className="flex min-w-0 gap-2 break-words">
+                  <span className="text-muted-foreground tabular-nums">{i + 1}.</span>
+                  {rule}
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function SidePanel({ label, side }: { label: string; side: SideStats }) {
+  return (
+    <div className="rounded-lg border bg-muted/30 p-2">
+      <div className="flex items-baseline justify-between text-xs text-muted-foreground">
+        <span className="font-medium">{label}</span>
+        <span className="tabular-nums">
+          {side.trades} trades · {pct(side.won)} won
+        </span>
+      </div>
+      <div className={cn("mt-1 text-lg font-semibold tabular-nums", tone(side.net))}>
+        {num(side.net)} <span className="text-xs font-normal text-muted-foreground">{side.currency}</span>
+      </div>
+      <dl className="mt-1 grid grid-cols-2 gap-x-2 text-xs">
+        <dt className="text-muted-foreground">per contract</dt>
+        <dd className={cn("text-right tabular-nums", tone(side.per_contract))}>{num(side.per_contract)}</dd>
+        <dt className="text-muted-foreground">last {side.last20_n} / ct</dt>
+        <dd className={cn("text-right tabular-nums", tone(side.last20_per_contract))}>
+          {num(side.last20_per_contract)}
+        </dd>
+        <dt className="text-muted-foreground">last trade</dt>
+        <dd className="text-right tabular-nums">{side.last}</dd>
+      </dl>
+    </div>
+  );
+}
+
+function ForwardPanel({ strategy }: { strategy: Strategy }) {
+  const f = strategy.forward!;
+  const z = strategy.frozen;
+  const share = Math.min(1, f.trades / f.min);
+  const ev = z?.in_sample ?? {};
+  return (
+    <div className="rounded-lg border p-2 text-xs">
+      <div className="flex justify-between text-muted-foreground">
+        <span className="font-medium">Forward test {z?.id}</span>
+        <span className="tabular-nums">
+          {f.trades} of {f.min} trades
+        </span>
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+        <div className="h-full rounded-full bg-primary" style={{ width: `${share * 100}%` }} />
+      </div>
+      <p className="mt-1 text-muted-foreground">
+        Frozen {z?.frozen} on{" "}
+        {["trades", "mean_net_bp", "t"]
+          .filter((k) => ev[k] != null)
+          .map((k) => `${k.replace(/_/g, " ")} ${ev[k]}`)
+          .join(", ") || "its spec"}
+        {z?.pass ? ` · pass: ${z.pass}` : ""}
+      </p>
+    </div>
+  );
+}
+
+type SortKey = "name" | "live" | "paper" | "liveCt" | "paperCt";
+
+function BoardTable({ rows }: { rows: { playbook: Playbook; strategy: Strategy | undefined }[] }) {
+  const [sort, setSort] = useState<SortKey>("live");
+  const value = (r: (typeof rows)[number]): number | string => {
+    const s = r.strategy;
+    switch (sort) {
+      case "name":
+        return r.playbook.name;
+      case "live":
+        return s?.live?.net ?? -Infinity;
+      case "paper":
+        return s?.paper?.net ?? -Infinity;
+      case "liveCt":
+        return s?.live?.per_contract ?? -Infinity;
+      case "paperCt":
+        return s?.paper?.per_contract ?? -Infinity;
+    }
+  };
+  const sorted = [...rows]
+    .filter((r) => r.strategy && (r.strategy.live || r.strategy.paper || r.strategy.other))
+    .sort((a, b) => {
+      const x = value(a),
+        y = value(b);
+      return typeof x === "string" ? x.localeCompare(y as string) : (y as number) - (x as number);
+    });
+  const head = (key: SortKey, label: string) => (
+    <TableHead
+      className={cn("cursor-pointer whitespace-nowrap text-right", sort === key && "text-foreground")}
+      onClick={() => setSort(key)}
+    >
+      {label}
+      {sort === key ? " ↓" : ""}
+    </TableHead>
+  );
+  const cells = (v: SideStats | null) =>
+    v ? (
+      <>
+        <TableCell className="text-right tabular-nums">{v.trades}</TableCell>
+        <TableCell className="text-right tabular-nums">{pct(v.won)}</TableCell>
+        <TableCell className={cn("text-right tabular-nums", tone(v.net))}>{num(v.net)}</TableCell>
+        <TableCell className={cn("text-right tabular-nums", tone(v.per_contract))}>{num(v.per_contract)}</TableCell>
+        <TableCell className={cn("text-right tabular-nums", tone(v.last20_per_contract))}>
+          {num(v.last20_per_contract)}
+        </TableCell>
+      </>
+    ) : (
+      <TableCell colSpan={5} className="text-center text-muted-foreground">
+        –
+      </TableCell>
+    );
+  return (
+    <Card className="mt-3">
+      <CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="cursor-pointer" onClick={() => setSort("name")}>
+                Strategy{sort === "name" ? " ↓" : ""}
+              </TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="text-right">Live trades</TableHead>
+              <TableHead className="text-right">won</TableHead>
+              {head("live", "net")}
+              {head("liveCt", "/ contract")}
+              <TableHead className="text-right whitespace-nowrap">last 20 / ct</TableHead>
+              <TableHead className="text-right">Paper trades</TableHead>
+              <TableHead className="text-right">won</TableHead>
+              {head("paper", "net")}
+              {head("paperCt", "/ contract")}
+              <TableHead className="text-right whitespace-nowrap">last 20 / ct</TableHead>
+              <TableHead>Forward</TableHead>
+              <TableHead>Flags</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {sorted.map(({ playbook, strategy: s }) => (
+              <TableRow key={playbook.id}>
+                <TableCell className="whitespace-nowrap font-medium">{playbook.name}</TableCell>
+                <TableCell>
+                  <Badge variant="secondary" className="whitespace-nowrap">
+                    {s!.status}
+                  </Badge>
+                </TableCell>
+                {cells(s!.live)}
+                {cells(s!.paper ?? s!.other)}
+                <TableCell className="whitespace-nowrap tabular-nums text-xs">
+                  {s!.forward ? `${s!.forward.trades} / ${s!.forward.min}` : "–"}
+                </TableCell>
+                <TableCell className="max-w-64 text-xs text-amber-700 dark:text-amber-300">
+                  {s!.flags.join(" · ") || "–"}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
   );
 }
