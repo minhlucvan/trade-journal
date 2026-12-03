@@ -20,6 +20,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useApi } from "@/lib/use-api";
+import { PnlHeatmap } from "@/components/pnl-heatmap";
 import { describeFilters } from "@/lib/filter-description";
 import { fmtDuration } from "@/lib/utils";
 const TradeExplorer = dynamic(
@@ -266,7 +267,7 @@ export default function ReportsPage() {
 function Reports() {
   const { query, values } = useFilters();
   const [mode, setMode] = useState<
-      "overview" | "trends" | "explorer" | "breakdown" | "cross" | "compare"
+      "overview" | "heatmap" | "trends" | "explorer" | "breakdown" | "cross" | "compare"
     >("overview"),
     [primary, setPrimary] = useState<Dimension>("symbol"),
     [secondary, setSecondary] = useState<Dimension>("weekday");
@@ -285,6 +286,7 @@ function Reports() {
           {(
             [
               ["overview", "Overview"],
+              ["heatmap", "Heatmaps"],
               ["trends", "Performance trends"],
               ["explorer", "Trade explorer"],
               ["breakdown", "Breakdowns"],
@@ -306,6 +308,8 @@ function Reports() {
         <div key={mode} className="journal-report-section space-y-4" data-report-section={mode}>
           {mode === "overview" ? (
             <ReportOverview query={query} filters={values} />
+          ) : mode === "heatmap" ? (
+            <PnlHeatmap query={query} />
           ) : mode === "trends" ? (
             <PerformanceTrendsReport key={query} query={query} />
           ) : mode === "explorer" ? (
