@@ -61,6 +61,15 @@ interface Strategy {
   live: SideStats | null;
   paper: SideStats | null;
   other: SideStats | null;
+  replay: SideStats | null;
+  consistency: {
+    last60: number;
+    last250: number;
+    t250: number | null;
+    months_positive: number | null;
+    consistent: boolean;
+    why_not: string[];
+  } | null;
   frozen: {
     id: string;
     frozen: string;
@@ -275,6 +284,7 @@ function StrategyCard({
     ? ([
         ["Live", s.live],
         ["Paper", s.paper],
+        ["Replay", s.replay],
         ["Record", s.other],
       ] as const).filter(([, v]) => v)
     : [];
@@ -310,12 +320,14 @@ function StrategyCard({
         <p className="text-sm text-muted-foreground">{bodyOf(s, playbook.description)}</p>
 
         {sides.length > 0 && (
-          <div className={cn("grid gap-2", sides.length > 1 && "grid-cols-2")}>
+          <div className={cn("grid gap-2", sides.length > 1 && "grid-cols-2", sides.length > 2 && "xl:grid-cols-3")}>
             {sides.map(([label, v]) => (
               <SidePanel key={label} label={label} side={v!} />
             ))}
           </div>
         )}
+
+        {s?.consistency && <ConsistencyLine c={s.consistency} />}
 
         {s?.forward && <ForwardPanel strategy={s} />}
 
@@ -420,7 +432,7 @@ function ForwardPanel({ strategy }: { strategy: Strategy }) {
   );
 }
 
-type SortKey = "name" | "live" | "paper" | "liveCt" | "paperCt";
+type SortKey = "name" | "live" | "paper" | "liveCt" | "paperCt" | "replay250";
 
 function BoardTable({ rows }: { rows: { playbook: Playbook; strategy: Strategy | undefined }[] }) {
   const [sort, setSort] = useState<SortKey>("live");
@@ -437,10 +449,12 @@ function BoardTable({ rows }: { rows: { playbook: Playbook; strategy: Strategy |
         return s?.live?.per_contract ?? -Infinity;
       case "paperCt":
         return s?.paper?.per_contract ?? -Infinity;
+      case "replay250":
+        return s?.consistency?.last250 ?? -Infinity;
     }
   };
   const sorted = [...rows]
-    .filter((r) => r.strategy && (r.strategy.live || r.strategy.paper || r.strategy.other))
+    .filter((r) => r.strategy && (r.strategy.live || r.strategy.paper || r.strategy.other || r.strategy.replay || r.strategy.consistency))
     .sort((a, b) => {
       const x = value(a),
         y = value(b);
@@ -491,6 +505,8 @@ function BoardTable({ rows }: { rows: { playbook: Playbook; strategy: Strategy |
               {head("paper", "net")}
               {head("paperCt", "/ contract")}
               <TableHead className="text-right whitespace-nowrap">last 20 / ct</TableHead>
+              <TableHead className="text-right whitespace-nowrap">Replay / ct</TableHead>
+              {head("replay250", "Replay last 250")}
               <TableHead>Forward</TableHead>
               <TableHead>Flags</TableHead>
             </TableRow>
@@ -506,6 +522,17 @@ function BoardTable({ rows }: { rows: { playbook: Playbook; strategy: Strategy |
                 </TableCell>
                 {cells(s!.live)}
                 {cells(s!.paper ?? s!.other)}
+                <TableCell className={cn("text-right tabular-nums", tone(s!.replay?.per_contract))}>
+                  {num(s!.replay?.per_contract)}
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    "text-right tabular-nums",
+                    s!.consistency?.consistent ? "font-semibold text-profit" : tone(s!.consistency?.last250),
+                  )}
+                >
+                  {num(s!.consistency?.last250)}
+                </TableCell>
                 <TableCell className="whitespace-nowrap tabular-nums text-xs">
                   {s!.forward ? `${s!.forward.trades} / ${s!.forward.min}` : "–"}
                 </TableCell>
@@ -518,5 +545,24 @@ function BoardTable({ rows }: { rows: { playbook: Playbook; strategy: Strategy |
         </Table>
       </CardContent>
     </Card>
+  );
+}
+
+/** The evidence file's replay history, against the nomination bar (libs/journalexport/replay.py). */
+function ConsistencyLine({ c }: { c: NonNullable<Strategy["consistency"]> }) {
+  return (
+    <div
+      className={cn(
+        "rounded-md px-2 py-1 text-xs",
+        c.consistent ? "bg-profit/15 text-profit" : "bg-muted text-muted-foreground",
+      )}
+      title={c.consistent ? "meets the replay consistency bar" : c.why_not.join("; ")}
+    >
+      <span className="font-medium">{c.consistent ? "Consistent in replay" : "Replay history"}</span> · last 250{" "}
+      <span className="tabular-nums">{num(c.last250)}</span> · last 60 <span className="tabular-nums">{num(c.last60)}</span>
+      {c.t250 != null && <> · t {c.t250}</>}
+      {c.months_positive != null && <> · {pct(c.months_positive)} months up</>}
+      {!c.consistent && c.why_not.length > 0 && <div className="mt-0.5 opacity-80">{c.why_not.join(" · ")}</div>}
+    </div>
   );
 }
