@@ -42,8 +42,11 @@ export function TradeMarketData({
   const [dataset, setDataset] = useState("");
   const [resolution, setResolution] = useState<Resolution>("1m");
   const info = providerInfo(provider);
+  // LOCAL PATCH (FinCAS): the CSV datasets are read whenever a CSV source is
+  // connected, not only once it is chosen, so the trade can be matched to one.
+  const csvSource = available.find((item) => providerInfo(item.id)?.mode === "csv");
   const { data: csv } = useApi<{ datasets: MarketCsvDataset[] }>(
-    info?.mode === "csv" ? "/api/market-data/csv" : null,
+    info?.mode === "csv" || csvSource ? "/api/market-data/csv" : null,
   );
   const [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<TradeMarketResult | null>(null);
@@ -57,6 +60,32 @@ export function TradeMarketData({
     setResult(null);
     setError("");
   };
+  // LOCAL PATCH (FinCAS): pick the candles for this trade automatically.
+  //
+  // FinCAS files each sleeve's trades under its own symbol (VN30F1M-<sleeve>,
+  // VN30F1M-<deal>) so the journal never nets two strategies' fills together,
+  // while the price series is one: candles uploaded under the plain "VN30F1M".
+  // The panel prefilled the trade's own symbol, matched no file, and needed the
+  // provider, the symbol and a click on every trade. When an uploaded dataset's
+  // symbol is the trade's symbol or its prefix up to a "-", choose the CSV
+  // source and that symbol, and load once -- candles and replay only. The
+  // estimates checkbox stays unticked, so nothing is saved without a person
+  // ticking it; a trade no file covers shows the journal's own refusal.
+  // Re-apply after any upstream update; see apps/journal/README.md.
+  const autoPicked = useRef(false);
+  const [autoLoad, setAutoLoad] = useState(false);
+  useEffect(() => {
+    if (autoPicked.current || provider || !trade.closedAt || !csvSource || !csv) return;
+    const match = csv.datasets
+      .map((item) => item.symbol)
+      .filter((value) => trade.symbol === value || trade.symbol.startsWith(`${value}-`))
+      .sort((a, b) => b.length - a.length)[0];
+    autoPicked.current = true;
+    if (!match) return;
+    setProvider(csvSource.id);
+    setSymbol(match);
+    setAutoLoad(true);
+  }, [provider, trade.closedAt, trade.symbol, csvSource, csv]);
   const load = async () => {
     if (!available.some((item) => item.id === provider) || (info?.datasets && !dataset)) return;
     controller.current?.abort();
@@ -91,6 +120,12 @@ export function TradeMarketData({
       if (!request.signal.aborted) setBusy(false);
     }
   };
+  useEffect(() => {
+    if (!autoLoad || !provider) return;
+    setAutoLoad(false);
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fires once, after the pick
+  }, [autoLoad, provider]);
   return (
     <div className="space-y-3">
       <Card>
