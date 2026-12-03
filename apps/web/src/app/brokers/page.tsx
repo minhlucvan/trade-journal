@@ -55,6 +55,8 @@ interface Account {
 }
 interface Detail {
   fetched_at: string;
+  nav_gap?: number;
+  deals_source?: string;
   balance: Record<string, number | string | null>;
   loan_packages: Record<string, number | string | null>[];
   risk_config: Record<string, number | string | boolean | null>;
@@ -356,6 +358,13 @@ function DetailSection({ detail: d, currency }: { detail: Detail; currency: stri
           read {ict(d.fetched_at)} ICT · off-session, read-only
         </span>
       </div>
+      {d.nav_gap != null && Math.abs(d.nav_gap) >= 1 && (
+        <p className="rounded-md bg-amber-500/15 px-2 py-1 text-xs text-amber-700 dark:text-amber-300">
+          Entrade's derivative NAV is {money(Math.abs(d.nav_gap))} {d.nav_gap > 0 ? "below" : "above"} the account
+          equity above. Most likely cash outside the derivative sub-account (for example a deposit not yet moved
+          into it). Check on Entrade before relying on either number.
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Tile label="NAV" value={money(n("nav"))} sub={`excl. estimated profit ${money(n("nav_exclude_estimated_profit"))}`} />
         <Tile label="Total cash" value={money(n("total_cash"))} sub={`available ${money(n("available_cash"))}`} />
@@ -419,7 +428,9 @@ function DetailSection({ detail: d, currency }: { detail: Detail; currency: stri
           </Table>
         </div>
         <div className="lg:col-span-2">
-          <h4 className="mb-1 text-xs font-medium text-muted-foreground">Deal history (latest {Math.min(50, d.deals.length)})</h4>
+          <h4 className="mb-1 text-xs font-medium text-muted-foreground">
+            Deal history (latest {Math.min(50, d.deals.length)}){d.deals_source ? ` · from ${d.deals_source}` : ""}
+          </h4>
           <Table>
             <TableHeader>
               <TableRow>
