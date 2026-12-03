@@ -54,6 +54,19 @@ interface Doc {
   debt_service_vnd: N; costs_month_vnd: N;
   limits: Record<string, unknown>;
   paper: { status?: string; equity?: N; twr_pct?: N; sleeves?: number; excluded?: number; note?: string };
+  strategies?: Desk;
+}
+interface Perf {
+  net: number; sessions: number; first: string | null; last: string | null; hit: N; profit_factor: N; avg: N;
+  best: N; worst: N; max_dd: number; sharpe: N; last20: N; last20_n: number; last30d: number; curve: [string, number][]; share?: number;
+}
+interface StratRow {
+  strategy: string; status: string; in_book: boolean; weight_pct: N; session_stop_vnd: N; start_equity_vnd: N;
+  live: Perf | null; paper: Perf | null;
+}
+interface Desk {
+  basis?: string; notes: string[]; rows: StratRow[]; live_total?: number; live_curve?: [string, number][];
+  book?: { weights: Record<string, number>; expansion_order: string[] };
 }
 
 type Lang = "en" | "vi";
@@ -77,6 +90,10 @@ const T = {
     reserve: "Reserve assets", reserveSub: "of total assets", trading: "Trading capital", reserveGroup: "Reserve & balancing assets",
     byRole: "Trading vs reserve", chartTitle: "Accumulated equity & drawdown", ddPanel: "Drawdown (TWR, flows removed)",
     deGear: "de-gear", halt: "halt",
+    desk: "Strategies on the desk", deskSub: "Allocation from the funded book (config/paper_book.yml); live from the account's venue fills, paper from the desk archives — net of fees, as traded.",
+    alloc2: "Book allocation", liveCum: "Live P&L by strategy (cumulative)", strat: "Strategy", weight: "Weight", stop: "Session stop",
+    live: "Live", paperCol: "Paper", sess: "Sess.", hit: "Hit", maxdd: "Max DD", l20: "Last 20", d30: "30 days", noTrades: "no trades yet",
+    recon: "Attributed live P&L", reconOf: "vs account P&L", grpBook: "In the book", grpLive: "Live, not in the book", grpCand: "Live candidates", grpPaper: "Paper",
   },
   vi: {
     title: "Danh mục", src: "FinCAS tính từ sổ cái, dữ liệu đối soát và NAV thực. Cập nhật",
@@ -97,6 +114,10 @@ const T = {
     reserve: "Tài sản dự phòng", reserveSub: "trên tổng tài sản", trading: "Vốn giao dịch", reserveGroup: "Tài sản dự phòng & cân bằng",
     byRole: "Giao dịch / dự phòng", chartTitle: "Vốn lũy kế & sụt giảm", ddPanel: "Sụt giảm (TWR, đã loại nạp/rút)",
     deGear: "giảm tỷ trọng", halt: "dừng",
+    desk: "Chiến lược trên bàn giao dịch", deskSub: "Phân bổ theo sổ được cấp vốn (config/paper_book.yml); thực từ khớp lệnh sàn, giấy từ lưu trữ của bàn — sau phí, theo khối lượng thực giao dịch.",
+    alloc2: "Phân bổ sổ", liveCum: "Lãi/lỗ thực theo chiến lược (lũy kế)", strat: "Chiến lược", weight: "Tỷ trọng", stop: "Dừng phiên",
+    live: "Thực", paperCol: "Giấy", sess: "Phiên", hit: "Thắng", maxdd: "Sụt giảm", l20: "20 phiên", d30: "30 ngày", noTrades: "chưa có lệnh",
+    recon: "Lãi/lỗ thực đã phân bổ", reconOf: "so với lãi/lỗ tài khoản", grpBook: "Trong sổ", grpLive: "Thực, ngoài sổ", grpCand: "Ứng viên thực", grpPaper: "Giấy",
   },
 } as const;
 
@@ -218,6 +239,8 @@ function Body({ d, lang }: { d: Doc; lang: Lang }) {
         <NavChart d={d} lang={lang} dd={ddLimits} />
         <p className="text-xs text-muted-foreground">{t.navNote}</p>
       </Section>
+
+      {d.strategies && <DeskSection d={d} lang={lang} />}
 
       <Section title={t.sheetTitle}>
         <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
@@ -420,8 +443,8 @@ function SheetTable({ d, lang }: { d: Doc; lang: Lang }) {
   );
 }
 
-function Donut({ title, data, names, caps, capLabel, order }: {
-  title: string; data: Record<string, number>; names?: Record<string, string>; caps?: Record<string, number>; capLabel?: string; order?: string[];
+function Donut({ title, data, names, caps, capLabel, order, amounts = true }: {
+  title: string; data: Record<string, number>; names?: Record<string, string>; caps?: Record<string, number>; capLabel?: string; order?: string[]; amounts?: boolean;
 }) {
   const val = (k: string) => data[k] ?? 0;
   const keys = (order ? order.filter((k) => k in data) : Object.keys(data).sort((a, b) => val(b) - val(a))).filter((k) => val(k) > 0);
@@ -464,13 +487,175 @@ function Donut({ title, data, names, caps, capLabel, order }: {
               <span className="inline-block h-2 w-2 shrink-0 rounded-sm" style={{ background: color(i) }} />
               <span className="truncate">{names?.[k] ?? k}</span>
               <span className="ml-auto pl-2">{pct(share)}</span>
-              <span className="w-14 text-right text-muted-foreground">{mill(val(k))}</span>
+              {amounts && <span className="w-14 text-right text-muted-foreground">{mill(val(k))}</span>}
               {cap != null && cap < 1 ? <span className={cn("text-muted-foreground", share > cap && "text-loss")}>({capLabel} {pct(cap, 0)})</span> : null}
             </div>
           );
         })}
       </div>
     </div>
+  );
+}
+
+function Spark({ curve, w = 90, h = 22 }: { curve: [string, number][]; w?: number; h?: number }) {
+  if (curve.length < 2) return null;
+  const ys = [0, ...curve.map((c) => c[1])];
+  const lo = Math.min(...ys), hi = Math.max(...ys);
+  const x = (i: number) => (i / (curve.length - 1)) * w;
+  const y = (v: number) => h - 2 - ((v - lo) / Math.max(1, hi - lo)) * (h - 4);
+  const end = curve[curve.length - 1]?.[1] ?? 0;
+  return (
+    <svg width={w} height={h} className="inline-block align-middle">
+      <line x1={0} x2={w} y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity={0.2} />
+      <path d={curve.map((c, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(c[1]).toFixed(1)}`).join("")} fill="none" stroke={end >= 0 ? "#10b981" : "#ef4444"} strokeWidth={1.4} />
+    </svg>
+  );
+}
+
+function MultiLine({ series, total }: { series: { name: string; curve: [string, number][]; color: string }[]; total?: [string, number][] }) {
+  const all = [...series.flatMap((s) => s.curve), ...(total ?? [])];
+  if (all.length < 2) return null;
+  const dates = Array.from(new Set(all.map((c) => c[0]))).sort();
+  const xi = new Map(dates.map((x, i) => [x, i]));
+  const ys = [0, ...all.map((c) => c[1])];
+  const lo = Math.min(...ys), hi = Math.max(...ys);
+  const W = 640, H = 200, PL = 46, PR = 8;
+  const x = (k: string) => PL + ((xi.get(k) ?? 0) / Math.max(1, dates.length - 1)) * (W - PL - PR);
+  const y = (v: number) => 8 + (1 - (v - lo) / Math.max(1, hi - lo)) * (H - 26);
+  // carry each strategy's cumulative P&L forward across sessions it did not trade
+  const path = (curve: [string, number][]) => {
+    const m = new Map(curve);
+    let v = 0, started = false;
+    return dates.map((dt) => {
+      if (m.has(dt)) { v = m.get(dt) ?? v; started = true; }
+      return started ? `${dt}|${v}` : null;
+    }).filter(Boolean).map((p, i) => {
+      const [dt, val] = (p as string).split("|");
+      return `${i ? "L" : "M"}${x(dt ?? "").toFixed(1)},${y(Number(val)).toFixed(1)}`;
+    }).join("");
+  };
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full">
+        {[lo, 0, hi].map((v) => (
+          <g key={`m${v}`}>
+            <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} stroke="currentColor" strokeOpacity={v === 0 ? 0.3 : 0.08} />
+            <text x={PL - 4} y={y(v) + 3} fontSize={10} textAnchor="end" fill="currentColor" opacity={0.6}>{mill(v)}</text>
+          </g>
+        ))}
+        {total && <path d={path(total)} fill="none" stroke="currentColor" strokeOpacity={0.5} strokeWidth={1.4} strokeDasharray="4 3" />}
+        {series.map((sr) => <path key={sr.name} d={path(sr.curve)} fill="none" stroke={sr.color} strokeWidth={1.8} />)}
+        <text x={PL} y={H - 4} fontSize={10} fill="currentColor" opacity={0.6}>{dates[0]}</text>
+        <text x={W - PR} y={H - 4} fontSize={10} textAnchor="end" fill="currentColor" opacity={0.6}>{dates[dates.length - 1]}</text>
+      </svg>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+        {series.map((sr) => (
+          <span key={sr.name} className="inline-flex items-center gap-1"><span className="inline-block h-2 w-3 rounded-sm" style={{ background: sr.color }} />{sr.name}</span>
+        ))}
+        {total && <span className="inline-flex items-center gap-1 text-muted-foreground"><span className="inline-block w-3 border-t border-dashed border-current" />desk</span>}
+      </div>
+    </div>
+  );
+}
+
+function DeskSection({ d, lang }: { d: Doc; lang: Lang }) {
+  const t = T[lang];
+  const k = d.strategies as Desk;
+  const color = (i: number) => PALETTE[i % PALETTE.length] ?? "#64748b";
+  const book = k.rows.filter((r) => r.in_book);
+  const weights: Record<string, number> = {};
+  for (const r of book) weights[r.strategy] = r.weight_pct ?? 0;
+  const lived = k.rows.filter((r) => r.live);
+  const groups: [string, StratRow[]][] = [
+    [t.grpBook, book],
+    [t.grpLive, k.rows.filter((r) => !r.in_book && r.live)],
+    [t.grpCand, k.rows.filter((r) => !r.in_book && !r.live && r.status.toUpperCase().includes("CANDIDATE"))],
+    [t.grpPaper, k.rows.filter((r) => !r.in_book && !r.live && !r.status.toUpperCase().includes("CANDIDATE"))],
+  ];
+  const acct = d.firm.cum_pnl;
+  const PerfCells = ({ p, live }: { p: Perf | null; live: boolean }) =>
+    p ? (
+      <>
+        <TableCell className={cn("text-right tabular-nums font-medium", tone(p.net))}>{mill(p.net)}</TableCell>
+        <TableCell className="text-right tabular-nums">{p.sessions}</TableCell>
+        {live && <TableCell className="text-right tabular-nums">{pct(p.hit, 0)}</TableCell>}
+        {live && <TableCell className="text-right tabular-nums text-loss">{mill(p.max_dd)}</TableCell>}
+        {live && <TableCell className="text-right tabular-nums">{num(p.sharpe)}</TableCell>}
+        <TableCell className={cn("text-right tabular-nums", tone(live ? p.last20 : p.last30d))}>{mill(live ? p.last20 : p.last30d)}</TableCell>
+        <TableCell><Spark curve={p.curve} /></TableCell>
+      </>
+    ) : (
+      <TableCell colSpan={live ? 7 : 4} className="text-center text-xs text-muted-foreground">{t.noTrades}</TableCell>
+    );
+  return (
+    <Section title={t.desk}>
+      <p className="text-xs text-muted-foreground">{t.deskSub}</p>
+      <div className="grid gap-4 xl:grid-cols-3">
+        <div className="space-y-3">
+          <Donut title={t.alloc2} data={weights} amounts={false} />
+          {k.live_total != null && (
+            <div className="rounded-lg border bg-muted/30 p-3 text-xs">
+              <div className="text-muted-foreground">{t.recon}</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums">{mill(k.live_total)}</div>
+              <div className="text-muted-foreground">
+                {t.reconOf} {mill(acct)}{acct != null ? ` · Δ ${mill(k.live_total - acct)}` : ""}
+              </div>
+            </div>
+          )}
+          {k.notes.length > 0 && <p className="text-xs text-muted-foreground">{k.notes.join(" · ")}</p>}
+        </div>
+        <div className="xl:col-span-2">
+          <div className="mb-1 text-xs font-medium text-muted-foreground">{t.liveCum}</div>
+          <MultiLine series={lived.map((r, i) => ({ name: r.strategy, curve: r.live?.curve ?? [], color: color(i) }))} total={k.live_curve} />
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead rowSpan={2}>{t.strat}</TableHead>
+              <TableHead rowSpan={2} className="text-right">{t.weight}</TableHead>
+              <TableHead rowSpan={2} className="text-right">{t.stop}</TableHead>
+              <TableHead colSpan={7} className="border-l text-center">{t.live}</TableHead>
+              <TableHead colSpan={4} className="border-l text-center">{t.paperCol}</TableHead>
+            </TableRow>
+            <TableRow>
+              <TableHead className="border-l text-right">Net</TableHead>
+              <TableHead className="text-right">{t.sess}</TableHead>
+              <TableHead className="text-right">{t.hit}</TableHead>
+              <TableHead className="text-right">{t.maxdd}</TableHead>
+              <TableHead className="text-right">Sharpe</TableHead>
+              <TableHead className="text-right">{t.l20}</TableHead>
+              <TableHead />
+              <TableHead className="border-l text-right">Net</TableHead>
+              <TableHead className="text-right">{t.sess}</TableHead>
+              <TableHead className="text-right">{t.d30}</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {groups.flatMap(([label, rows]) => rows.length === 0 ? [] : [
+              <TableRow key={`g-${label}`} className="bg-muted/30 hover:bg-muted/30">
+                <TableCell colSpan={14} className="py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label} · {rows.length}</TableCell>
+              </TableRow>,
+              ...rows.map((r) => (
+                <TableRow key={r.strategy}>
+                  <TableCell className="whitespace-normal">
+                    <div className="font-medium">{r.strategy}</div>
+                    <div className="text-[10px] uppercase text-muted-foreground">{r.status}</div>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{r.weight_pct == null ? "–" : `${r.weight_pct}%`}</TableCell>
+                  <TableCell className="text-right tabular-nums">{mill(r.session_stop_vnd)}</TableCell>
+                  <PerfCells p={r.live} live />
+                  <PerfCells p={r.paper} live={false} />
+                </TableRow>
+              )),
+            ])}
+          </TableBody>
+        </Table>
+      </div>
+      {k.basis && <p className="text-xs text-muted-foreground">{k.basis}</p>}
+    </Section>
   );
 }
 
