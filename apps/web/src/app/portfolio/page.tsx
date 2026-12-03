@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 type N = number | null;
 interface Line {
   id: string; name: string; cls: string; value_vnd: N; status: string; valued_on: string | null;
-  source: string; liquidity_days: N; venue: string; note: string; gross_notional_vnd: number; cash_vnd: N;
+  source: string; liquidity_days: N; venue: string; note: string; gross_notional_vnd: number; cash_vnd: N; role: string;
 }
 interface Debt {
   id: string; name: string; kind: string; lender: string; principal_vnd: N; limit_vnd: N; rate_pct: N;
@@ -38,7 +38,9 @@ interface Doc {
     liquid_vnd: number; coverage: N; var95_vnd: N; es95_vnd: N; current_dd: N;
   };
   assets: Line[]; liabilities: Debt[];
-  allocation: { by_class: Record<string, number>; by_venue: Record<string, number>; by_liquidity: Record<string, number>; caps: Record<string, number> };
+  allocation: { by_class: Record<string, number>; by_venue: Record<string, number>; by_liquidity: Record<string, number>; by_role: Record<string, number>; caps: Record<string, number> };
+  firm: { since: string | null; sessions: number; equity: N; net_contributed: N; cum_pnl: N; twr: N; sharpe: N; sortino: N;
+    volatility: N; max_dd: N; current_dd: N; var95: N; var95_vnd: N; trading_assets: N; reserve_assets: number; reserve_share: N };
   alm: Check[];
   liquidation_order: { id: string; name: string; class: string; value_vnd: number; liquidity_days: N; cumulative_vnd: number }[];
   risk: {
@@ -48,7 +50,7 @@ interface Doc {
     kelly: null | { p: number; b: number; ev: number; f_star: number; half_kelly: number; n: number;
       kelly_leverage: N; half_kelly_leverage: N; current_leverage: N; book_equity: N };
   };
-  history: { book: { as_of: string; equity: number; flow: number }[]; book_index: number[]; sheet: { as_of: string; equity: N; total_debt: N; total_assets: N }[] };
+  history: { book: { as_of: string; equity: number; flow: number; cum_pnl: number; drawdown: number }[]; book_index: number[]; sheet: { as_of: string; equity: N; total_debt: N; total_assets: N }[] };
   debt_service_vnd: N; costs_month_vnd: N;
   limits: Record<string, unknown>;
   paper: { status?: string; equity?: N; twr_pct?: N; sleeves?: number; excluded?: number; note?: string };
@@ -62,13 +64,19 @@ const T = {
     var: "1-day VaR 95%", dd: "Drawdown", liquid: "Liquid ≤30d", bs: "Balance sheet", asset: "Assets",
     liab: "Liabilities", cls: "Class", value: "Value", valued: "Valued", src2: "Source", liq: "Liquidity",
     noDebt: "No liabilities", alloc: "Allocation", byClass: "By asset class", byVenue: "By venue",
-    byLiq: "By liquidity", cap: "cap", navTime: "NAV over time", navNote: "Performance is the time-weighted return of the live account (deposits removed). Equity includes deposits; dots are external flows, the dashed line the firm sheet (from the day the page went live).",
+    byLiq: "By liquidity", cap: "cap", navTime: "NAV over time", navNote: "Accumulated P&L and return remove deposits and withdrawals; equity includes them (dots mark the flows). Drawdown is on the time-weighted return, with the de-gear and halt levels.",
     risk: "Risk", perAsset: "Per asset (last 250 sessions)", firm: "Firm", kelly: "Kelly", alm: "ALM limits",
     limit: "Limit", status: "Status", detail: "Detail", ladder: "Liquidation order", cum: "Cumulative",
     debts: "Debt schedule", principal: "Drawn", lim: "Limit", rate: "Rate", pay: "Payment / yr", mat: "Maturity",
     paper: "Paper book (never summed with the firm)", contrib: "Risk share", sessions: "sessions",
     kellyNote: "Growth-optimal leverage of the record, read against 1.0 = the sizing it was earned at. Half-Kelly is the usual working ceiling.",
     warnings: "Not in the totals", none: "none",
+    firmTitle: "Quant firm · VN30F1M trading book", firmSub: "The firm's primary business. Everything else on this page is reserve or balance.",
+    since: "since", tEquity: "Trading equity", cumPnl: "Accumulated P&L", twr: "Return (TWR)", curDd: "Current drawdown",
+    contributed: "net capital in", sheetTitle: "Firm balance sheet", owner: "Owner NAV", ownerSub: "assets − debt",
+    reserve: "Reserve assets", reserveSub: "of total assets", trading: "Trading capital", reserveGroup: "Reserve & balancing assets",
+    byRole: "Trading vs reserve", chartTitle: "Accumulated equity & drawdown", ddPanel: "Drawdown (TWR, flows removed)",
+    deGear: "de-gear", halt: "halt",
   },
   vi: {
     title: "Danh mục", src: "FinCAS tính từ sổ cái, dữ liệu đối soát và NAV thực. Cập nhật",
@@ -76,13 +84,19 @@ const T = {
     var: "VaR 1 ngày 95%", dd: "Sụt giảm", liquid: "Thanh khoản ≤30 ngày", bs: "Bảng cân đối", asset: "Tài sản",
     liab: "Nợ phải trả", cls: "Loại", value: "Giá trị", valued: "Ngày định giá", src2: "Nguồn", liq: "Thanh khoản",
     noDebt: "Không có nợ", alloc: "Phân bổ", byClass: "Theo loại tài sản", byVenue: "Theo tài khoản",
-    byLiq: "Theo thanh khoản", cap: "trần", navTime: "NAV theo thời gian", navNote: "Hiệu suất là lợi nhuận theo thời gian (TWR) của tài khoản thực, đã loại nạp/rút. Vốn gồm nạp/rút; chấm là dòng tiền, nét đứt là bảng cân đối công ty (từ ngày trang hoạt động).",
+    byLiq: "Theo thanh khoản", cap: "trần", navTime: "NAV theo thời gian", navNote: "Lãi/lỗ lũy kế và lợi nhuận đã loại nạp/rút; vốn thì gồm nạp/rút (chấm là dòng tiền). Sụt giảm tính trên TWR, kèm mức giảm tỷ trọng và mức dừng.",
     risk: "Rủi ro", perAsset: "Theo tài sản (250 phiên gần nhất)", firm: "Toàn công ty", kelly: "Kelly", alm: "Giới hạn ALM",
     limit: "Ngưỡng", status: "Trạng thái", detail: "Chi tiết", ladder: "Thứ tự thanh lý", cum: "Lũy kế",
     debts: "Lịch nợ", principal: "Đã rút", lim: "Hạn mức", rate: "Lãi suất", pay: "Trả / năm", mat: "Đáo hạn",
     paper: "Sổ giấy (không cộng vào công ty)", contrib: "Tỷ trọng rủi ro", sessions: "phiên",
     kellyNote: "Đòn bẩy tối ưu tăng trưởng theo lịch sử, so với 1.0 = quy mô đã giao dịch. Nửa Kelly là trần thường dùng.",
     warnings: "Chưa tính vào tổng", none: "không",
+    firmTitle: "Quỹ định lượng · sổ giao dịch VN30F1M", firmSub: "Hoạt động chính của công ty. Các tài sản khác trên trang là dự phòng hoặc cân bằng.",
+    since: "từ", tEquity: "Vốn giao dịch", cumPnl: "Lãi/lỗ lũy kế", twr: "Lợi nhuận (TWR)", curDd: "Sụt giảm hiện tại",
+    contributed: "vốn góp ròng", sheetTitle: "Bảng cân đối công ty", owner: "NAV chủ sở hữu", ownerSub: "tài sản − nợ",
+    reserve: "Tài sản dự phòng", reserveSub: "trên tổng tài sản", trading: "Vốn giao dịch", reserveGroup: "Tài sản dự phòng & cân bằng",
+    byRole: "Giao dịch / dự phòng", chartTitle: "Vốn lũy kế & sụt giảm", ddPanel: "Sụt giảm (TWR, đã loại nạp/rút)",
+    deGear: "giảm tỷ trọng", halt: "dừng",
   },
 } as const;
 
@@ -198,34 +212,34 @@ function Body({ d, lang }: { d: Doc; lang: Lang }) {
   const ddLimits = { soft: Number(d.limits.soft_drawdown ?? 0.12), hard: Number(d.limits.max_drawdown ?? 0.2) };
   return (
     <>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
-        <Tile label={t.nav} value={mill(s.equity)} sub="VND" />
-        <Tile label={t.assets} value={mill(s.total_assets)} sub={s.coverage != null && s.coverage < 1 ? `coverage ${pct(s.coverage, 0)}` : undefined} />
-        <Tile label={t.debt} value={mill(s.total_debt)} />
-        <Tile label={t.dta} value={pct(s.debt_to_assets)} sub={`≤ ${pct(Number(d.limits.max_debt_to_assets ?? 0.4), 0)}`} />
-        <Tile label={t.lev} value={s.leverage == null ? "–" : `${s.leverage.toFixed(2)}×`} sub={`gross ${mill(s.gross_notional)}`} />
-        <Tile label={t.var} value={mill(s.var95_vnd)} sub={d.risk.firm_var.var_pct != null ? pct(d.risk.firm_var.var_pct, 2) : d.risk.firm_var.reason} className="text-loss" />
-        <Tile label={t.dd} value={pct(s.current_dd)} sub={`${pct(ddLimits.soft, 0)} / ${pct(ddLimits.hard, 0)}`} className={tone(s.current_dd)} />
-        <Tile label={t.liquid} value={mill(s.liquid_vnd)} />
-      </div>
-      {d.reasons.length > 0 && (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">{d.reasons.join(" · ")}</p>
-      )}
+      <FirmHero d={d} lang={lang} dd={ddLimits} />
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Section title={t.bs}>
-          <SheetTable d={d} lang={lang} />
-        </Section>
-        <Section title={t.alloc}>
-          <Bars title={t.byClass} data={d.allocation.by_class} names={cn_} caps={d.allocation.caps} capLabel={t.cap} />
-          <Bars title={t.byVenue} data={d.allocation.by_venue} />
-          <Bars title={t.byLiq} data={d.allocation.by_liquidity} order={["<=1d", "<=30d", "<=1y", ">1y", "unknown"]} />
-        </Section>
-      </div>
-
-      <Section title={t.navTime}>
-        <NavChart d={d} />
+      <Section title={t.chartTitle}>
+        <NavChart d={d} lang={lang} dd={ddLimits} />
         <p className="text-xs text-muted-foreground">{t.navNote}</p>
+      </Section>
+
+      <Section title={t.sheetTitle}>
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+          <Tile label={t.owner} value={mill(s.equity)} sub={t.ownerSub} />
+          <Tile label={t.assets} value={mill(s.total_assets)} sub={s.coverage != null && s.coverage < 1 ? `coverage ${pct(s.coverage, 0)}` : undefined} />
+          <Tile label={t.debt} value={mill(s.total_debt)} className={s.total_debt ? "text-loss" : ""} />
+          <Tile label={t.dta} value={pct(s.debt_to_assets)} sub={`≤ ${pct(Number(d.limits.max_debt_to_assets ?? 0.4), 0)}`}
+            className={s.debt_to_assets != null && s.debt_to_assets > Number(d.limits.max_debt_to_assets ?? 0.4) ? "text-loss" : ""} />
+          <Tile label={t.reserve} value={mill(d.firm.reserve_assets)} sub={`${pct(d.firm.reserve_share)} ${t.reserveSub}`} />
+          <Tile label={t.var} value={mill(s.var95_vnd)} sub={d.risk.firm_var.var_pct != null ? `${pct(d.risk.firm_var.var_pct, 2)} · ${t.firm}` : d.risk.firm_var.reason} />
+        </div>
+        {d.reasons.length > 0 && (
+          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">{d.reasons.join(" · ")}</p>
+        )}
+        <div className="grid gap-4 xl:grid-cols-5">
+          <div className="xl:col-span-3"><SheetTable d={d} lang={lang} /></div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:col-span-2 xl:grid-cols-1 2xl:grid-cols-1">
+            <Donut title={t.byRole} data={d.allocation.by_role} names={{ trading: t.trading, reserve: t.reserve }} />
+            <Donut title={t.byClass} data={d.allocation.by_class} names={cn_} caps={d.allocation.caps} capLabel={t.cap} />
+            <Donut title={t.byLiq} data={d.allocation.by_liquidity} order={["<=1d", "<=30d", "<=1y", ">1y", "unknown"]} />
+          </div>
+        </div>
       </Section>
 
       <Section title={t.risk}>
@@ -357,7 +371,16 @@ function SheetTable({ d, lang }: { d: Doc; lang: Lang }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {d.assets.map((a) => (
+          {(["trading", "reserve"] as const).flatMap((role) => {
+            const rows = d.assets.filter((a) => (a.role === "trading") === (role === "trading"));
+            if (!rows.length) return [];
+            return [
+              <TableRow key={`h-${role}`} className="bg-muted/30 hover:bg-muted/30">
+                <TableCell colSpan={3} className="py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {role === "trading" ? t.trading : t.reserveGroup}
+                </TableCell>
+              </TableRow>,
+              ...rows.map((a) => (
             <TableRow key={a.id}>
               <TableCell className="whitespace-normal">
                 <div className="font-medium">{a.name} {a.status !== "OK" && <StatusBadge s={a.status} />}</div>
@@ -366,7 +389,9 @@ function SheetTable({ d, lang }: { d: Doc; lang: Lang }) {
               <TableCell>{names[a.cls] ?? a.cls}</TableCell>
               <TableCell className="text-right tabular-nums">{money(a.value_vnd)}</TableCell>
             </TableRow>
-          ))}
+              )),
+            ];
+          })}
           <TableRow className="font-semibold">
             <TableCell colSpan={2}>{t.assets}</TableCell>
             <TableCell className="text-right tabular-nums">{money(d.summary.total_assets)}</TableCell>
@@ -386,7 +411,7 @@ function SheetTable({ d, lang }: { d: Doc; lang: Lang }) {
             <TableCell className="text-right tabular-nums text-loss">{d.summary.total_debt == null ? "–" : `−${money(d.summary.total_debt)}`}</TableCell>
           </TableRow>
           <TableRow className="border-t-2 text-base font-bold">
-            <TableCell colSpan={2}>{t.nav}</TableCell>
+            <TableCell colSpan={2}>{t.owner}</TableCell>
             <TableCell className="text-right tabular-nums">{money(d.summary.equity)}</TableCell>
           </TableRow>
         </TableBody>
@@ -395,32 +420,53 @@ function SheetTable({ d, lang }: { d: Doc; lang: Lang }) {
   );
 }
 
-function Bars({ title, data, names, caps, capLabel, order }: {
+function Donut({ title, data, names, caps, capLabel, order }: {
   title: string; data: Record<string, number>; names?: Record<string, string>; caps?: Record<string, number>; capLabel?: string; order?: string[];
 }) {
   const val = (k: string) => data[k] ?? 0;
-  const keys = order ? order.filter((k) => k in data) : Object.keys(data).sort((a, b) => val(b) - val(a));
+  const keys = (order ? order.filter((k) => k in data) : Object.keys(data).sort((a, b) => val(b) - val(a))).filter((k) => val(k) > 0);
   const total = keys.reduce((s, k) => s + val(k), 0);
   if (!total) return null;
   const color = (i: number) => PALETTE[i % PALETTE.length] ?? "#64748b";
+  const R = 42, r = 26, C = 50;
+  let acc = 0;
+  const arcs = keys.map((k, i) => {
+    const f0 = acc / total;
+    acc += val(k);
+    const f1 = acc / total;
+    if (f1 - f0 >= 0.9999) {
+      return <path key={k} d={`M${C} ${C - R}A${R} ${R} 0 1 1 ${C - 0.01} ${C - R}Z M${C} ${C - r}A${r} ${r} 0 1 0 ${C + 0.01} ${C - r}Z`} fill={color(i)} fillRule="evenodd" />;
+    }
+    const pt = (f: number, rad: number) => [C + rad * Math.sin(2 * Math.PI * f), C - rad * Math.cos(2 * Math.PI * f)];
+    const [x0, y0] = pt(f0, R), [x1, y1] = pt(f1, R), [x2, y2] = pt(f1, r), [x3, y3] = pt(f0, r);
+    const big = f1 - f0 > 0.5 ? 1 : 0;
+    return (
+      <path key={k} fill={color(i)} d={`M${x0} ${y0}A${R} ${R} 0 ${big} 1 ${x1} ${y1}L${x2} ${y2}A${r} ${r} 0 ${big} 0 ${x3} ${y3}Z`}>
+        <title>{`${names?.[k] ?? k}: ${pct(val(k) / total)}`}</title>
+      </path>
+    );
+  });
+  const top = keys[0];
   return (
-    <div>
-      <div className="mb-1 text-xs font-medium text-muted-foreground">{title}</div>
-      <div className="flex h-4 w-full overflow-hidden rounded">
-        {keys.map((k, i) => (
-          <div key={k} title={`${k}: ${pct(val(k) / total)}`} style={{ width: `${(val(k) / total) * 100}%`, background: color(i) }} />
-        ))}
-      </div>
-      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+    <div className="flex items-center gap-3">
+      <svg viewBox="0 0 100 100" className="h-28 w-28 shrink-0">
+        {arcs}
+        <text x={C} y={C - 2} textAnchor="middle" fontSize={12} fontWeight={600} fill="currentColor">{top ? pct(val(top) / total, 0) : ""}</text>
+        <text x={C} y={C + 10} textAnchor="middle" fontSize={7} fill="currentColor" opacity={0.6}>{top ? (names?.[top] ?? top) : ""}</text>
+      </svg>
+      <div className="min-w-0 space-y-1 text-xs">
+        <div className="font-medium text-muted-foreground">{title}</div>
         {keys.map((k, i) => {
           const cap = caps?.[k];
           const share = val(k) / total;
           return (
-            <span key={k} className="inline-flex items-center gap-1 tabular-nums">
-              <span className="inline-block h-2 w-2 rounded-sm" style={{ background: color(i) }} />
-              {names?.[k] ?? k} {pct(share)} · {mill(val(k))}
-              {cap != null && cap < 1 ? <span className={cn("text-muted-foreground", share > cap && "text-loss")}> ({capLabel} {pct(cap, 0)})</span> : null}
-            </span>
+            <div key={k} className="flex items-center gap-1.5 tabular-nums">
+              <span className="inline-block h-2 w-2 shrink-0 rounded-sm" style={{ background: color(i) }} />
+              <span className="truncate">{names?.[k] ?? k}</span>
+              <span className="ml-auto pl-2">{pct(share)}</span>
+              <span className="w-14 text-right text-muted-foreground">{mill(val(k))}</span>
+              {cap != null && cap < 1 ? <span className={cn("text-muted-foreground", share > cap && "text-loss")}>({capLabel} {pct(cap, 0)})</span> : null}
+            </div>
           );
         })}
       </div>
@@ -428,54 +474,114 @@ function Bars({ title, data, names, caps, capLabel, order }: {
   );
 }
 
-function NavChart({ d }: { d: Doc }) {
-  const [mode, setMode] = useState<"equity" | "twr">("twr");
+function FirmHero({ d, lang, dd }: { d: Doc; lang: Lang; dd: { soft: number; hard: number } }) {
+  const t = T[lang];
+  const f = d.firm;
+  const ddUse = f.current_dd != null ? Math.min(1, -f.current_dd / dd.hard) : null;
+  return (
+    <Card className="border-primary/40">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base font-semibold text-foreground">{t.firmTitle}</CardTitle>
+        <p className="text-xs text-muted-foreground">
+          {t.firmSub} {f.since ? `${t.since} ${f.since} · ${f.sessions} ${t.sessions}` : ""}
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
+          <Tile label={t.tEquity} value={mill(f.equity)} sub={`${t.contributed} ${mill(f.net_contributed)}`} />
+          <Tile label={t.cumPnl} value={mill(f.cum_pnl)} className={tone(f.cum_pnl)} />
+          <Tile label={t.twr} value={pct(f.twr)} className={tone(f.twr)} />
+          <Tile label="Sharpe" value={num(f.sharpe)} sub={`Sortino ${num(f.sortino)}`} />
+          <Tile label="Max DD" value={pct(f.max_dd)} className="text-loss" />
+          <Tile label={t.curDd} value={pct(f.current_dd)} sub={`${t.deGear} ${pct(dd.soft, 0)} · ${t.halt} ${pct(dd.hard, 0)}`} className={tone(f.current_dd)} />
+          <Tile label="VaR 95 (1d)" value={mill(f.var95_vnd)} sub={pct(f.var95, 2)} />
+        </div>
+        {ddUse != null && (
+          <div>
+            <div className="relative h-2 w-full overflow-hidden rounded bg-muted">
+              <div className={cn("h-full", -(f.current_dd ?? 0) >= dd.soft ? "bg-loss" : "bg-primary")} style={{ width: `${ddUse * 100}%` }} />
+              <div className="absolute top-0 h-full w-px bg-amber-500" style={{ left: `${(dd.soft / dd.hard) * 100}%` }} />
+            </div>
+            <div className="relative mt-1 h-3 text-[10px] text-muted-foreground">
+              <span className="absolute left-0">0%</span>
+              <span className="absolute -translate-x-1/2" style={{ left: `${(dd.soft / dd.hard) * 100}%` }}>{t.deGear} {pct(dd.soft, 0)}</span>
+              <span className="absolute right-0">{t.halt} {pct(dd.hard, 0)}</span>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function NavChart({ d, lang, dd }: { d: Doc; lang: Lang; dd: { soft: number; hard: number } }) {
+  const t = T[lang];
+  const [mode, setMode] = useState<"pnl" | "twr" | "equity">("pnl");
   const pts = d.history.book;
-  const sheet = d.history.sheet.filter((r) => r.equity != null);
-  const W = 900, H = 220, P = 40;
-  // Performance: the TWR index from FinCAS (one entry per NAV point; flows removed).
-  const twr = pts.map((p, i) => ({ as_of: p.as_of, v: d.history.book_index[i] ?? null }));
-  const series = mode === "twr"
-    ? [{ rows: twr.filter((r): r is { as_of: string; v: number } => r.v != null), color: "#3b82f6", dash: "" }]
-    : [
-        { rows: pts.map((p) => ({ as_of: p.as_of, v: p.equity })), color: "#3b82f6", dash: "" },
-        { rows: sheet.map((r) => ({ as_of: r.as_of, v: r.equity as number })), color: "#10b981", dash: "4 3" },
-      ];
-  const all = series.flatMap((x) => x.rows);
-  if (pts.length < 2 || all.length < 2) return <p className="text-sm text-muted-foreground">Not enough history yet.</p>;
-  const dates = Array.from(new Set(all.map((r) => r.as_of))).sort();
-  const xi = new Map(dates.map((x, i) => [x, i]));
-  const ys = all.map((r) => r.v);
-  const lo = Math.min(...ys), hi = Math.max(...ys);
-  const x = (k: string) => P + ((xi.get(k) ?? 0) / Math.max(1, dates.length - 1)) * (W - 2 * P);
-  const y = (v: number) => H - P / 2 - ((v - lo) / Math.max(1e-9, hi - lo)) * (H - P);
-  const label = (v: number) => (mode === "twr" ? `${((v - 1) * 100).toFixed(0)}%` : mill(v));
-  const path = (rows: { as_of: string; v: number }[]) => rows.map((r, i) => `${i ? "L" : "M"}${x(r.as_of).toFixed(1)},${y(r.v).toFixed(1)}`).join("");
+  if (pts.length < 2) return <p className="text-sm text-muted-foreground">Not enough history yet.</p>;
+  const W = 900, H1 = 200, H2 = 90, PL = 48, PR = 12;
+  const val = (i: number) =>
+    mode === "pnl" ? (pts[i]?.cum_pnl ?? 0) : mode === "twr" ? (d.history.book_index[i] ?? 1) - 1 : (pts[i]?.equity ?? 0);
+  const ys = pts.map((_, i) => val(i));
+  let lo = Math.min(...ys), hi = Math.max(...ys);
+  if (mode !== "equity") { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  const x = (i: number) => PL + (i / (pts.length - 1)) * (W - PL - PR);
+  const y = (v: number) => 8 + (1 - (v - lo) / Math.max(1e-9, hi - lo)) * (H1 - 24);
+  const fmtY = (v: number) => (mode === "twr" ? `${(v * 100).toFixed(0)}%` : mill(v));
+  const line = pts.map((_, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(val(i)).toFixed(1)}`).join("");
+  const base = mode === "equity" ? lo : 0;
+  const area = `${line}L${x(pts.length - 1)},${y(base)}L${x(0)},${y(base)}Z`;
+  const dds = pts.map((p) => p.drawdown ?? 0);
+  const ddLo = Math.min(-dd.hard * 1.05, ...dds);
+  const y2 = (v: number) => 6 + (v / ddLo) * (H2 - 18);
+  const ddLine = dds.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y2(v).toFixed(1)}`).join("");
+  const ddArea = `${ddLine}L${x(pts.length - 1)},${y2(0)}L${x(0)},${y2(0)}Z`;
+  const last = pts[pts.length - 1];
   return (
     <div className="w-full overflow-hidden">
-      <div className="mb-1 flex w-fit overflow-hidden rounded-md border text-xs">
-        {(["twr", "equity"] as const).map((m) => (
-          <button key={m} onClick={() => setMode(m)} className={cn("px-2 py-1", mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>
-            {m === "twr" ? "Performance (TWR)" : "Equity"}
-          </button>
-        ))}
+      <div className="mb-2 flex flex-wrap items-center gap-3">
+        <div className="flex w-fit overflow-hidden rounded-md border text-xs">
+          {([["pnl", t.cumPnl], ["twr", t.twr], ["equity", t.tEquity]] as const).map(([m, l]) => (
+            <button key={m} onClick={() => setMode(m)} className={cn("px-2 py-1", mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>{l}</button>
+          ))}
+        </div>
+        <span className={cn("text-sm font-semibold tabular-nums", tone(val(pts.length - 1)))}>{fmtY(val(pts.length - 1))}</span>
+        <span className="text-xs text-muted-foreground">{last?.as_of}</span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full">
+      <svg viewBox={`0 0 ${W} ${H1 + H2 + 10}`} className="h-auto w-full">
+        <defs>
+          <linearGradient id="pf-eq" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="#3b82f6" stopOpacity={0.35} />
+            <stop offset="100%" stopColor="#3b82f6" stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
         {[lo, (lo + hi) / 2, hi].map((v) => (
-          <g key={v}>
-            <line x1={P} x2={W - P} y1={y(v)} y2={y(v)} stroke="currentColor" strokeOpacity={0.1} />
-            <text x={2} y={y(v) + 3} fontSize={10} fill="currentColor" opacity={0.6}>{label(v)}</text>
+          <g key={`g${v}`}>
+            <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} stroke="currentColor" strokeOpacity={0.08} />
+            <text x={PL - 4} y={y(v) + 3} fontSize={10} textAnchor="end" fill="currentColor" opacity={0.6}>{fmtY(v)}</text>
           </g>
         ))}
-        {mode === "twr" && lo < 1 && hi > 1 && <line x1={P} x2={W - P} y1={y(1)} y2={y(1)} stroke="currentColor" strokeOpacity={0.35} strokeDasharray="2 3" />}
-        {series.map((sr, i) => sr.rows.length > 1 && <path key={i} d={path(sr.rows)} fill="none" stroke={sr.color} strokeWidth={1.8} strokeDasharray={sr.dash} />)}
-        {mode === "equity" && pts.filter((p) => p.flow).map((p) => (
-          <circle key={p.as_of} cx={x(p.as_of)} cy={y(p.equity)} r={4} fill={p.flow > 0 ? "#10b981" : "#ef4444"}>
+        {mode !== "equity" && <line x1={PL} x2={W - PR} y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity={0.3} />}
+        <path d={area} fill="url(#pf-eq)" />
+        <path d={line} fill="none" stroke="#3b82f6" strokeWidth={1.8} />
+        {mode === "equity" && pts.map((p, i) => p.flow ? (
+          <circle key={p.as_of} cx={x(i)} cy={y(p.equity)} r={3.5} fill={p.flow > 0 ? "#10b981" : "#ef4444"}>
             <title>{`${p.as_of} flow ${money(p.flow)}`}</title>
           </circle>
-        ))}
-        <text x={P} y={H - 2} fontSize={10} fill="currentColor" opacity={0.6}>{dates[0]}</text>
-        <text x={W - P} y={H - 2} fontSize={10} fill="currentColor" opacity={0.6} textAnchor="end">{dates[dates.length - 1]}</text>
+        ) : null)}
+        <g transform={`translate(0 ${H1 + 4})`}>
+          <text x={PL} y={-2} fontSize={10} fill="currentColor" opacity={0.6}>{t.ddPanel}</text>
+          {[0, -dd.soft, -dd.hard].map((v) => (
+            <g key={`d${v}`}>
+              <line x1={PL} x2={W - PR} y1={y2(v)} y2={y2(v)} stroke={v === 0 ? "currentColor" : v === -dd.soft ? "#f59e0b" : "#ef4444"} strokeOpacity={v === 0 ? 0.25 : 0.6} strokeDasharray={v === 0 ? "" : "4 3"} />
+              <text x={PL - 4} y={y2(v) + 3} fontSize={10} textAnchor="end" fill="currentColor" opacity={0.6}>{`${(v * 100).toFixed(0)}%`}</text>
+            </g>
+          ))}
+          <path d={ddArea} fill="#ef4444" fillOpacity={0.25} />
+          <path d={ddLine} fill="none" stroke="#ef4444" strokeWidth={1.2} />
+          <text x={PL} y={H2 + 2} fontSize={10} fill="currentColor" opacity={0.6}>{pts[0]?.as_of}</text>
+          <text x={W - PR} y={H2 + 2} fontSize={10} textAnchor="end" fill="currentColor" opacity={0.6}>{last?.as_of}</text>
+        </g>
       </svg>
     </div>
   );
