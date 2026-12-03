@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Vela } from "@luxalgo/vela";
 import {
   RESOLUTIONS,
@@ -553,6 +553,11 @@ function ReplayChart({
   history: TradeMarketResult;
   nextFrame: ReturnType<typeof replayFrame<ChartExecution>>;
 }) {
+  // LOCAL PATCH (FinCAS): backport of upstream 7fc4140. crypto.randomUUID()
+  // exists only in a secure context (HTTPS or localhost); on the node's plain
+  // http://<ip>:56431 it is undefined, the chart setup throws, and the panel
+  // says "The historical chart could not be rendered."
+  const indicatorType = `replay-fills-${useId()}`;
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<Vela | null>(null);
   const frame = useRef(nextFrame);
@@ -568,7 +573,7 @@ function ReplayChart({
       const { Vela, registerNativeIndicator, unregisterNativeIndicator } =
         await import("@luxalgo/vela");
       if (disposed || !host.current) return;
-      const type = `replay-fills-${crypto.randomUUID()}`;
+      const type = indicatorType;
       registerNativeIndicator({
         type,
         title: "Recorded fills",
@@ -658,7 +663,7 @@ function ReplayChart({
       disposed = true;
       cleanup();
     };
-  }, [history]);
+  }, [history, indicatorType]);
   useEffect(() => {
     update.current?.();
   }, [nextFrame, history]);
