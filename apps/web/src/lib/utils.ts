@@ -5,8 +5,16 @@ export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
 
 const currencyFormatters = new Map<string, Intl.NumberFormat>();
 
-/** Signed money — the sign is ALWAYS in the text; color never carries P&L alone. */
-export const fmtMoney = (value: number, currency = "USD"): string => {
+/**
+ * Signed money — the sign is ALWAYS in the text; color never carries P&L alone.
+ *
+ * LOCAL PATCH (FinCAS): default currency is "VND", not upstream's "USD". Half
+ * the call sites in this app omit the currency and fell back to dollars, so a
+ * VN30F1M book rendered as "$89,060,000" — the right number, the wrong market.
+ * All four FinCAS accounts are VND. Re-apply after any upstream update; see
+ * `apps/journal/README.md`.
+ */
+export const fmtMoney = (value: number, currency = "VND"): string => {
   let formatter = currencyFormatters.get(currency);
   if (!formatter) {
     formatter = new Intl.NumberFormat("en-US", {

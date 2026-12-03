@@ -55,7 +55,7 @@ export const POST = handler(async (request: Request) => {
       name: body.name,
       broker: body.broker ?? "",
       kind: body.kind,
-      currency: body.currency ?? "USD",
+      currency: body.currency ?? "VND",  // LOCAL PATCH (FinCAS): VN market
       initialBalance: body.initialBalance ?? 0,
       profitCalcMethod: body.profitCalcMethod ?? "fifo",
       credentialsEnc: body.kind === "sync" ? encryptJson(body.credentials) : null,
