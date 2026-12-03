@@ -16,7 +16,7 @@ import {
   NotebookPen,
   Settings,
   ListChecks,
-  BookmarkPlus,
+  Activity,
   Wallet,
   Landmark,
   Menu,
@@ -42,7 +42,7 @@ const NAV = [
   { href: "/notebook", label: "Notebook", icon: BookText },
   { href: "/playbooks", label: "Playbooks", icon: BookOpen },
   { href: "/progress", label: "Progress", icon: ListChecks },
-  { href: "/missed", label: "Missed trades", icon: BookmarkPlus },
+  { href: "/activity", label: "Activity", icon: Activity }, // LOCAL PATCH (FinCAS): was Missed trades
 ] as const;
 
 const NAV_SETUP = [
@@ -157,7 +157,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       {NAV.map(({ href, label, icon }) => (
         <NavLink
           key={href}
-          href={href === "/brokers" ? href : filterQuery.size ? `${href}?${filterQuery}` : href}
+          href={href === "/brokers" || href === "/activity" ? href : filterQuery.size ? `${href}?${filterQuery}` : href}
           label={label}
           icon={icon}
           collapsed={collapsed}
