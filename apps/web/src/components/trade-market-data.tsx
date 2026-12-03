@@ -558,6 +558,13 @@ function ReplayChart({
   // http://<ip>:56431 it is undefined, the chart setup throws, and the panel
   // says "The historical chart could not be rendered."
   const indicatorType = `replay-fills-${useId()}`;
+  // LOCAL PATCH (FinCAS): label the time axis in the journal's display timezone. The chart
+  // library defaults its scene to "UTC" and this panel never set one, so a VN30F1M session
+  // read 02:00-07:45 on the axis while the page's own times (and the fills) read 09:00-14:45.
+  // Candle times are epoch seconds either way; only the labels move.
+  const { data: settings } = useApi<{ timeZone?: string }>("/api/settings");
+  const displayZone = settings?.timeZone || "";
+  const zone = useRef(displayZone);
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<Vela | null>(null);
   const frame = useRef(nextFrame);
@@ -626,6 +633,7 @@ function ReplayChart({
         drawings: false,
       });
       chart.current = instance;
+      if (zone.current) instance.renderer.set("timezone", zone.current);
       frame.current = latest.current;
       instance.addNativeIndicator(type);
       let updating = false;
@@ -664,6 +672,10 @@ function ReplayChart({
       cleanup();
     };
   }, [history, indicatorType]);
+  useEffect(() => {
+    zone.current = displayZone;
+    if (displayZone) chart.current?.renderer.set("timezone", displayZone);
+  }, [displayZone]);
   useEffect(() => {
     update.current?.();
   }, [nextFrame, history]);
