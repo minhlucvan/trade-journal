@@ -1,0 +1,299 @@
+"use client";
+
+/**
+ * LOCAL PATCH (FinCAS): the firm's broker accounts, in place of "Prop firms".
+ *
+ * FinCAS trades no prop-firm challenge; it trades live broker accounts (DNSE / Entrade today,
+ * more brokers later). The numbers come from `/brokers.json`, which FinCAS writes from the
+ * reconciler's own venue files every two minutes in session (workers/firm_desk/broker_board)
+ * -- the page never asks a broker anything, so it is exactly as fresh as the reconciler's
+ * last write and says so. Equity includes deposits and withdrawals; realised P&L does not.
+ */
+import { Suspense } from "react";
+import { FilterBar } from "@/components/filter-bar";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useApi } from "@/lib/use-api";
+import { cn } from "@/lib/utils";
+
+interface Day {
+  day: string;
+  equity: number | null;
+  realized: number;
+  deals: number;
+}
+interface Account {
+  venue: string;
+  broker: string;
+  market: string;
+  currency: string;
+  as_of: string;
+  age_minutes: number | null;
+  day: string;
+  equity: number | null;
+  cash: number | null;
+  buying_power: number | null;
+  positions: Record<string, unknown>[];
+  orders: {
+    count: number;
+    filled: number;
+    rejected: number;
+    items: { ticker?: string; side?: string; qty?: number; filled?: number; average_price?: number | null; status?: string; ts?: string; reject_reason?: string }[];
+  };
+  deals: { symbol?: string; side?: string; closed_quantity?: number; open_quantity?: number; cost_price?: number; market_price?: number; net_profit?: number | null; state?: string; opened_at?: string }[];
+  realized_today: number;
+  history: Day[];
+}
+interface Doc {
+  generated_at: string;
+  source: string;
+  accounts: Account[];
+}
+
+const money = (v: number | null | undefined, signed = false) =>
+  v == null
+    ? "–"
+    : `${signed && v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+const tone = (v: number | null | undefined) =>
+  v == null || v === 0 ? "" : v > 0 ? "text-profit" : "text-loss";
+const ict = (iso?: string) =>
+  iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour12: false }) : "–";
+
+export default function BrokersPage() {
+  return (
+    <Suspense>
+      <Brokers />
+    </Suspense>
+  );
+}
+
+function Brokers() {
+  const { data, error } = useApi<Doc>("/brokers.json");
+  return (
+    <div>
+      <FilterBar title="Brokers" />
+      <div className="space-y-4 p-4">
+        <p className="text-xs text-muted-foreground">
+          {data
+            ? `Read from the reconciler's own records — no broker is queried from here. Refreshed ${data.generated_at}.`
+            : error
+              ? `No broker data yet (${error}).`
+              : "Loading…"}
+        </p>
+        {data?.accounts.length === 0 && (
+          <p className="py-16 text-center text-sm text-muted-foreground">
+            No broker account has written a venue record yet.
+          </p>
+        )}
+        {data?.accounts.map((a) => <AccountCard key={a.venue} account={a} />)}
+      </div>
+    </div>
+  );
+}
+
+function Tile({ label, value, sub, className }: { label: string; value: string; sub?: string; className?: string }) {
+  return (
+    <div className="rounded-lg border bg-muted/30 p-3">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className={cn("mt-1 text-xl font-semibold tabular-nums", className)}>{value}</div>
+      {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
+    </div>
+  );
+}
+
+function AccountCard({ account: a }: { account: Account }) {
+  const stale = a.age_minutes != null && a.age_minutes > 30;
+  return (
+    <Card>
+      <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0">
+        <div className="space-y-1">
+          <CardTitle className="text-base font-semibold text-foreground">{a.broker}</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            {a.market} · {a.venue} · {a.currency}
+          </p>
+        </div>
+        <Badge variant={stale ? "secondary" : "outline"} className="tabular-nums">
+          as of {ict(a.as_of)} ICT
+          {a.age_minutes != null ? ` · ${a.age_minutes < 120 ? `${a.age_minutes} min` : `${Math.round(a.age_minutes / 60)} h`} ago` : ""}
+        </Badge>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+          <Tile label="Equity" value={money(a.equity)} sub={a.currency} />
+          <Tile label="Cash" value={money(a.cash)} />
+          <Tile label="Buying power" value={money(a.buying_power)} />
+          <Tile
+            label={`Realised ${a.day}`}
+            value={money(a.realized_today, true)}
+            className={tone(a.realized_today)}
+            sub={`${a.deals.length} deal(s)`}
+          />
+          <Tile
+            label="Open positions"
+            value={String(a.positions.length)}
+            sub={`${a.orders.filled} filled · ${a.orders.rejected} rejected of ${a.orders.count} orders`}
+          />
+        </div>
+
+        <History days={a.history} currency={a.currency} />
+
+        {a.positions.length > 0 && (
+          <div>
+            <h3 className="mb-1 text-sm font-medium">Open positions</h3>
+            <pre className="overflow-x-auto rounded-md bg-muted p-2 text-xs">
+              {JSON.stringify(a.positions, null, 1)}
+            </pre>
+          </div>
+        )}
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div>
+            <h3 className="mb-1 text-sm font-medium">Deals {a.day}</h3>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Symbol</TableHead>
+                  <TableHead>Side</TableHead>
+                  <TableHead className="text-right">Qty</TableHead>
+                  <TableHead className="text-right">Cost</TableHead>
+                  <TableHead className="text-right">Net profit</TableHead>
+                  <TableHead>State</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {a.deals.map((d, i) => (
+                  <TableRow key={i}>
+                    <TableCell>{d.symbol}</TableCell>
+                    <TableCell>{d.side}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {(d.closed_quantity ?? 0) + (d.open_quantity ?? 0)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{d.cost_price?.toFixed(2) ?? "–"}</TableCell>
+                    <TableCell className={cn("text-right tabular-nums", tone(d.net_profit))}>
+                      {money(d.net_profit, true)}
+                    </TableCell>
+                    <TableCell>{d.state}</TableCell>
+                  </TableRow>
+                ))}
+                {a.deals.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={6} className="text-center text-muted-foreground">
+                      No deal
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          <div>
+            <h3 className="mb-1 text-sm font-medium">Orders {a.day}</h3>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Time</TableHead>
+                  <TableHead>Side</TableHead>
+                  <TableHead className="text-right">Qty</TableHead>
+                  <TableHead className="text-right">Avg price</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {a.orders.items.map((o, i) => (
+                  <TableRow key={i}>
+                    <TableCell className="tabular-nums">{ict(o.ts).slice(12, 20)}</TableCell>
+                    <TableCell>{o.side}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {o.filled ?? 0}/{o.qty ?? 0}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{o.average_price?.toFixed(2) ?? "–"}</TableCell>
+                    <TableCell className={o.status === "rejected" ? "text-loss" : ""}>
+                      {o.status}
+                      {o.reject_reason ? ` · ${o.reject_reason}` : ""}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {a.orders.items.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center text-muted-foreground">
+                      No order
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Equity (incl. deposits) as a line; each day's realised P&L as a bar under it. */
+function History({ days, currency }: { days: Day[]; currency: string }) {
+  const pts = days.filter((d) => d.equity != null);
+  if (pts.length < 2) return null;
+  const W = 720,
+    H = 140,
+    B = 60,
+    pad = 4;
+  const eq = pts.map((d) => d.equity as number);
+  const lo = Math.min(...eq),
+    hi = Math.max(...eq);
+  const x = (i: number) => pad + (i * (W - 2 * pad)) / (pts.length - 1);
+  const y = (v: number) => pad + (H - 2 * pad) * (1 - (v - lo) / (hi - lo || 1));
+  const maxAbs = Math.max(1, ...pts.map((d) => Math.abs(d.realized)));
+  const bw = Math.max(1, (W - 2 * pad) / pts.length - 1);
+  const realizedSum = pts.reduce((s, d) => s + d.realized, 0);
+  return (
+    <div className="rounded-lg border p-3">
+      <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+        <span className="font-medium text-foreground">
+          {pts[0]!.day} → {pts[pts.length - 1]!.day} · {pts.length} sessions
+        </span>
+        <span>
+          equity line includes deposits and withdrawals · realised over the window{" "}
+          <span className={cn("tabular-nums", tone(realizedSum))}>
+            {money(realizedSum, true)} {currency}
+          </span>
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H + B}`} className="mt-2 h-auto w-full" role="img" aria-label="Equity and daily realised P&L">
+        <polyline
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          className="text-primary"
+          points={pts.map((d, i) => `${x(i)},${y(d.equity as number)}`).join(" ")}
+        />
+        <line x1={pad} x2={W - pad} y1={H + B / 2} y2={H + B / 2} className="stroke-border" />
+        {pts.map((d, i) => {
+          const h = ((B / 2 - 2) * Math.abs(d.realized)) / maxAbs;
+          return (
+            <rect
+              key={d.day}
+              x={x(i) - bw / 2}
+              y={d.realized >= 0 ? H + B / 2 - h : H + B / 2}
+              width={bw}
+              height={h}
+              className={d.realized >= 0 ? "fill-profit" : "fill-loss"}
+            >
+              <title>{`${d.day}: equity ${money(d.equity)}, realised ${money(d.realized, true)}`}</title>
+            </rect>
+          );
+        })}
+      </svg>
+      <div className="flex justify-between text-xs tabular-nums text-muted-foreground">
+        <span>equity {money(lo)} – {money(hi)}</span>
+        <span>bars: realised P&amp;L per day</span>
+      </div>
+    </div>
+  );
+}
