@@ -557,7 +557,15 @@ function PlannerCard({ p }: { p: NonNullable<Doc["planner"]> }) {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         <Tile label="Armed" value={p.armed ? "Yes" : "No"} className={p.armed ? "text-profit" : "text-loss"} sub={p.refused ? `refused: ${p.refused}` : p.stood_down ? "stood down by operator" : undefined} />
         <Tile label="Contracts" value={p.contracts == null ? "–" : String(p.contracts)} sub={p.weight_pct != null ? `weight ${p.weight_pct}%` : undefined} />
-        <Tile label="Session stop" value={m(p.session_stop_vnd, false)} />
+        <Tile
+          label="Session loss cap"
+          value={m(p.session_stop_vnd, false)}
+          sub={
+            p.session_stop_vnd && p.contracts
+              ? `${Math.round(p.session_stop_vnd / (p.contracts * 100_000))} pts/contract · flattens once`
+              : undefined
+          }
+        />
         <Tile label="Edge lower bound" value={m(p.ev_lcb_vnd)} sub="per session, replay" className={tone(p.ev_lcb_vnd)} />
         <Tile label="Recent replay P&L" value={m(p.recent_pnl_vnd)} sub={`last ${p.window_sessions ?? "–"} sessions`} className={tone(p.recent_pnl_vnd)} />
         <Tile label="Operator" value={p.operator?.held ? "Held" : p.stood_down ? "Stood down" : "–"} sub={p.operator?.held ?? p.operator?.gate_says} />
@@ -1377,11 +1385,6 @@ function RuleEvidence({ playbook, doc }: { playbook: Playbook; doc: Doc | null }
         {id?.risk && Object.keys(id.risk).length > 0 && (
           <Section title="In the book">
             <Stat label="Weight" value={id.risk.weight_pct != null ? `${id.risk.weight_pct}%` : "–"} />
-            <Stat
-              label="Session loss stop, per contract"
-              value={m(id.risk.session_loss_stop_vnd, false)}
-              title="As written in config/paper_book.yml; the live plan scales it by the contracts it funds"
-            />
             {(id.risk.overlays ?? []).map((o, i) => (
               <Stat key={i} label={`Overlay ${i + 1}`} value={Object.entries(o).map(([a, b]) => `${a}: ${String(b)}`).join(" · ")} />
             ))}

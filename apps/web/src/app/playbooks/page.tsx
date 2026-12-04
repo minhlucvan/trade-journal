@@ -349,12 +349,9 @@ function StrategyCard({
 
         {s?.forward && <ForwardPanel strategy={s} />}
 
-        {s && (s.risk.weight_pct != null || s.risk.session_loss_stop_vnd != null || s.risk.overlays?.length) && (
+        {s && (s.risk.weight_pct != null || s.risk.overlays?.length) && (
           <div className="flex flex-wrap gap-1">
             {s.risk.weight_pct != null && <Badge variant="outline">weight {s.risk.weight_pct}%</Badge>}
-            {s.risk.session_loss_stop_vnd != null && (
-              <Badge variant="outline">session stop {num(-s.risk.session_loss_stop_vnd)} VND</Badge>
-            )}
             {s.risk.overlays?.map((o, i) => (
               <Badge key={i} variant="outline">
                 overlay {o.type}

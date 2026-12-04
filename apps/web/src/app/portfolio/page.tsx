@@ -615,7 +615,6 @@ function DeskSection({ d, lang }: { d: Doc; lang: Lang }) {
             <TableRow>
               <TableHead rowSpan={2}>{t.strat}</TableHead>
               <TableHead rowSpan={2} className="text-right">{t.weight}</TableHead>
-              <TableHead rowSpan={2} className="text-right">{t.stop}</TableHead>
               <TableHead colSpan={7} className="border-l text-center">{t.live}</TableHead>
               <TableHead colSpan={4} className="border-l text-center">{t.paperCol}</TableHead>
             </TableRow>
@@ -636,7 +635,7 @@ function DeskSection({ d, lang }: { d: Doc; lang: Lang }) {
           <TableBody>
             {groups.flatMap(([label, rows]) => rows.length === 0 ? [] : [
               <TableRow key={`g-${label}`} className="bg-muted/30 hover:bg-muted/30">
-                <TableCell colSpan={14} className="py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label} · {rows.length}</TableCell>
+                <TableCell colSpan={13} className="py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label} · {rows.length}</TableCell>
               </TableRow>,
               ...rows.map((r) => (
                 <TableRow key={r.strategy}>
@@ -645,7 +644,6 @@ function DeskSection({ d, lang }: { d: Doc; lang: Lang }) {
                     <div className="text-[10px] uppercase text-muted-foreground">{r.status}</div>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{r.weight_pct == null ? "–" : `${r.weight_pct}%`}</TableCell>
-                  <TableCell className="text-right tabular-nums">{mill(r.session_stop_vnd)}</TableCell>
                   <PerfCells p={r.live} live />
                   <PerfCells p={r.paper} live={false} />
                 </TableRow>
