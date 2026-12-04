@@ -189,6 +189,7 @@ interface Doc {
     operator?: { gate_says?: string; held?: string; recent_p5_vnd?: N } | null;
     stood_down?: boolean;
   } | null;
+  promotion: Promotion | null;
   live: Series | null;
   paper: Series | null;
   replay: Series | null;
@@ -213,6 +214,46 @@ interface Doc {
   unflat: { live: string[]; paper: string[] };
   duplicates: string[];
   notes: string[];
+}
+interface Promotion {
+  verdict: "PASS" | "WAIT" | "FAIL";
+  generated_at?: string;
+  reasons: string[];
+  numbers: {
+    record_from: string | null;
+    sessions: number;
+    compared: number;
+    traded_sessions: number;
+    replay_traded_sessions: number;
+    both_traded: number;
+    pending_replay: string[];
+    missing_replay: string[];
+    missed: string[];
+    extra: string[];
+    sign_agree: N;
+    correlation: N;
+    paper_net_vnd: number;
+    expected_net_vnd: number;
+    tracking: N;
+    worst_gap_vnd: N;
+    entry_slip_median_ticks: N;
+    entry_slip_p90_ticks: N;
+    p1_sessions: string;
+  };
+  sessions: {
+    day: string;
+    paper: number;
+    size: N;
+    replay_per_contract?: number;
+    expected?: number;
+    gap?: number;
+    paper_traded?: boolean;
+    replay_traded?: boolean;
+    entry_slip_ticks?: N;
+    direction_match?: boolean | null;
+    pending?: boolean;
+  }[];
+  edge: { last20?: number; last60?: number; last250?: number; t250?: N; planner_recency_60_positive?: boolean; replay_through?: string };
 }
 interface Playbook {
   id: string;
@@ -506,6 +547,8 @@ function Overview({ doc }: { doc: Doc }) {
         <Tile label="Replay Sharpe · t" value={replay ? `${x2(replay.sharpe)} · ${x2(replay.t_stat)}` : "–"} sub={replay ? `PF ${x2(replay.profit_factor)} · payoff ${x2(replay.payoff)}` : undefined} />
       </div>
 
+      {doc.promotion && <PromotionCard g={doc.promotion} />}
+
       {planner && <PlannerCard p={planner} />}
 
       <Section title="Live, paper and replay side by side" sub="Each column is its own record. They are never summed: live and paper are VND as traded (live runs several contracts), replay is per contract.">
@@ -542,6 +585,116 @@ function Overview({ doc }: { doc: Doc }) {
         </Section>
       )}
     </>
+  );
+}
+
+function Progress({ label, have, need }: { label: string; have: number; need: number }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-between text-xs text-muted-foreground">
+        <span>{label}</span>
+        <span className="tabular-nums">
+          {have} / {need}
+        </span>
+      </div>
+      <div className="h-2 overflow-hidden rounded bg-muted">
+        <div className={cn("h-full", have >= need ? "bg-profit" : "bg-primary")} style={{ width: `${Math.min(100, (100 * have) / need)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function PromotionCard({ g }: { g: Promotion }) {
+  const n = g.numbers;
+  const [open, setOpen] = useState(false);
+  const tone_ = g.verdict === "PASS" ? "bg-profit text-white" : g.verdict === "FAIL" ? "bg-loss text-white" : "";
+  return (
+    <Section
+      title="Promotion gate: paper against the replay"
+      sub={`Does the code trade the rule the replay measured? Paper record since ${n.record_from ?? "–"}. ${
+        g.generated_at ? `Checked ${g.generated_at.replace("T", " ").slice(0, 16)}.` : ""
+      } A PASS is evidence for your decision to add it to the book, not the decision.`}
+      right={<Badge className={cn("text-sm", tone_)} variant={g.verdict === "WAIT" ? "secondary" : "default"}>{g.verdict}</Badge>}
+    >
+      <div className="grid gap-3 md:grid-cols-2">
+        <Progress label="Paper sessions compared with the replay" have={n.compared} need={20} />
+        <Progress label="Paper sessions with a trade" have={n.traded_sessions} need={10} />
+      </div>
+      <ul className="space-y-1 text-sm">
+        {g.reasons.map((r) => (
+          <li key={r} className="flex gap-2">
+            <span className="text-muted-foreground">•</span>
+            <span>{r}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
+        <Tile label="Tracking" value={x2(n.tracking)} sub="paper ÷ replay × size · floor 0.70" />
+        <Tile label="Same sign" value={pct(n.sign_agree)} sub="floor 80%" />
+        <Tile label="Correlation" value={x2(n.correlation)} />
+        <Tile label="Missed sessions" value={String(n.missed.length)} sub={`of ${n.replay_traded_sessions} the replay traded`} />
+        <Tile label="Extra sessions" value={String(n.extra.length)} sub="paper traded, replay did not" />
+        <Tile label="Entry slippage" value={n.entry_slip_median_ticks == null ? "–" : `${n.entry_slip_median_ticks} t`} sub={`median, limit 2 · p90 ${n.entry_slip_p90_ticks ?? "–"}`} />
+        <Tile label="Paper net" value={m(n.paper_net_vnd)} className={tone(n.paper_net_vnd)} />
+        <Tile label="Replay says" value={m(n.expected_net_vnd)} sub="per contract × size" className={tone(n.expected_net_vnd)} />
+      </div>
+      {g.edge.last60 != null && (
+        <p className="text-xs text-muted-foreground">
+          Replay edge (what the planner will read once it is in the book): last 20 {m(g.edge.last20)}, last 60 {m(g.edge.last60)}, last 250{" "}
+          {m(g.edge.last250)}, t {x2(g.edge.t250)} per contract.{" "}
+          {g.edge.planner_recency_60_positive ? "The 60-session recency test is positive." : "The 60-session recency test is negative: the planner would not arm it today."}
+        </p>
+      )}
+      {g.sessions.length > 0 && (
+        <div>
+          <button className="text-xs underline" onClick={() => setOpen(!open)}>
+            {open ? "Hide sessions" : `Session by session (${g.sessions.length})`}
+          </button>
+          {open && (
+            <div className="mt-2 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Session</TableHead>
+                    <TableHead className="text-right">Paper</TableHead>
+                    <TableHead className="text-right">Size</TableHead>
+                    <TableHead className="text-right">Replay / ct</TableHead>
+                    <TableHead className="text-right">Expected</TableHead>
+                    <TableHead className="text-right">Gap</TableHead>
+                    <TableHead className="text-right">Entry slip</TableHead>
+                    <TableHead>Match</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {[...g.sessions].reverse().map((r) => (
+                    <TableRow key={r.day}>
+                      <TableCell className="tabular-nums">{r.day}</TableCell>
+                      <TableCell className={cn("text-right tabular-nums", tone(r.paper))}>{full(r.paper)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{r.size ?? "–"}</TableCell>
+                      <TableCell className={cn("text-right tabular-nums", tone(r.replay_per_contract))}>{r.pending ? "tonight" : full(r.replay_per_contract)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{r.pending ? "–" : full(r.expected)}</TableCell>
+                      <TableCell className={cn("text-right tabular-nums", tone(r.gap))}>{r.pending ? "–" : full(r.gap)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{r.entry_slip_ticks == null ? "–" : `${r.entry_slip_ticks} t`}</TableCell>
+                      <TableCell className="text-xs">
+                        {r.pending
+                          ? "awaiting replay"
+                          : r.paper_traded && r.replay_traded
+                            ? r.direction_match === false ? "opposite side" : "both traded"
+                            : r.replay_traded
+                              ? "missed"
+                              : r.paper_traded
+                                ? "extra"
+                                : "neither traded"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </div>
+      )}
+    </Section>
   );
 }
 
