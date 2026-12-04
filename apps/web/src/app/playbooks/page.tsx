@@ -13,9 +13,14 @@
  * `/strategies.json` from the journal's own trades on every run (libs/journalexport/board.py),
  * so the page only draws them. A playbook the board does not know (one made by hand) keeps
  * the upstream look: description and rules.
+ *
+ * Every card and table row opens the playbook's detail page (`/playbooks/[id]`), keeping the
+ * account selection.
  */
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
-import { ExternalLink, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, ExternalLink, Plus, Trash2 } from "lucide-react";
 import { FilterBar } from "@/components/filter-bar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -115,6 +120,17 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 /** The description without its status tag, which the badge already shows. */
 const bodyOf = (s: Strategy | undefined, fallback: string) =>
   (s?.description ?? fallback).replace(/^[A-Z ,]+ · /, "");
+
+/** A link to a playbook's detail page that keeps the selected accounts. */
+function DetailLink({ id, className, children }: { id: string; className?: string; children: React.ReactNode }) {
+  const params = useSearchParams();
+  const acc = params.get("accounts");
+  return (
+    <Link className={className} href={`/playbooks/${encodeURIComponent(id)}${acc ? `?accounts=${encodeURIComponent(acc)}` : ""}`}>
+      {children}
+    </Link>
+  );
+}
 
 export default function PlaybooksPage() {
   return (
@@ -293,7 +309,9 @@ function StrategyCard({
       <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0">
         <div className="min-w-0 space-y-1">
           <CardTitle className="truncate text-base font-semibold text-foreground">
-            {playbook.name}
+            <DetailLink id={playbook.id} className="hover:underline">
+              {playbook.name}
+            </DetailLink>
           </CardTitle>
           {s && (
             <Badge
@@ -373,6 +391,15 @@ function StrategyCard({
             </ol>
           </details>
         )}
+        <DetailLink
+          id={playbook.id}
+          className={cn(
+            "inline-flex items-center gap-1 self-start text-xs font-medium text-primary hover:underline",
+            (s?.rules ?? playbook.rules).length === 0 && "mt-auto",
+          )}
+        >
+          Open strategy dashboard <ChevronRight className="h-3 w-3" />
+        </DetailLink>
       </CardContent>
     </Card>
   );
@@ -514,7 +541,11 @@ function BoardTable({ rows }: { rows: { playbook: Playbook; strategy: Strategy |
           <TableBody>
             {sorted.map(({ playbook, strategy: s }) => (
               <TableRow key={playbook.id}>
-                <TableCell className="whitespace-nowrap font-medium">{playbook.name}</TableCell>
+                <TableCell className="whitespace-nowrap font-medium">
+                  <DetailLink id={playbook.id} className="hover:underline">
+                    {playbook.name}
+                  </DetailLink>
+                </TableCell>
                 <TableCell>
                   <Badge variant="secondary" className="whitespace-nowrap">
                     {s!.status}
