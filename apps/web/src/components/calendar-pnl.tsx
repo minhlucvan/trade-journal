@@ -31,7 +31,7 @@ const compactMoney = (value: number, currency: string) => {
  */
 export function CalendarPnl({
   calendar,
-  currency = "USD",
+  currency = "VND",
   monetary = true,
 }: {
   calendar: CalendarMonth;

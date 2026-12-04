@@ -27,7 +27,7 @@ export function EquityArea({
   height = 240,
   valueFormat = "money",
   valueLabel = "Cumulative P&L",
-  currency = "USD",
+  currency = "VND",
   curve = "monotone",
 }: {
   data: EquityPointDatum[];

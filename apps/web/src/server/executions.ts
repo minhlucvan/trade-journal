@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import type { ImportedExecution } from "@luxalgo/journal-importers";
 import { db, executions, accounts, trades } from "@/db";
 import { executionHash, newId, nowIso } from "./ids";
@@ -14,6 +14,8 @@ export interface InsertResult {
   skipped: number;
   /** A few plain-language reasons for skipped rows, capped so payloads stay small. */
   skippedReasons: string[];
+  /** LOCAL PATCH (FinCAS): existing fills whose fee a re-import corrected. */
+  feesUpdated?: number;
 }
 
 export type ExecutionSource = "sync" | "import" | "manual";
@@ -102,6 +104,7 @@ export const insertExecutions = (
   const { usable, skipped, skippedReasons } = partitionExecutions(rows, source);
   let inserted = 0;
   let duplicates = 0;
+  let feesUpdated = 0;
   const createdAt = nowIso();
   const defaults = getJournalDefaults();
   const note = manualNotes?.trim() ? manualNotes : undefined;
@@ -137,6 +140,24 @@ export const insertExecutions = (
         if (note) noteExecutionIds.add(id);
       } else {
         duplicates++;
+        // LOCAL PATCH (FinCAS): a re-import that states a fee updates the stored one.
+        // The fee is not part of the dedup hash, so a fill imported gross and later
+        // re-sent with its venue-stated cost would otherwise keep fee 0 for ever.
+        // A zero incoming fee never overwrites (it means "not stated").
+        if (row.fee !== 0 && Number.isFinite(row.fee)) {
+          const updated = tx
+            .update(executions)
+            .set({ fee: row.fee })
+            .where(
+              and(
+                eq(executions.accountId, accountId),
+                eq(executions.contentHash, contentHash),
+                ne(executions.fee, row.fee),
+              ),
+            )
+            .run();
+          if (updated.changes > 0) feesUpdated++;
+        }
         if (note) {
           const existing = tx
             .select({ id: executions.id })
@@ -149,7 +170,7 @@ export const insertExecutions = (
         }
       }
     }
-    if (inserted > 0) rebuildAccount(accountId);
+    if (inserted > 0 || feesUpdated > 0) rebuildAccount(accountId);
     if (note) {
       const affected = tx
         .select({
@@ -176,7 +197,7 @@ export const insertExecutions = (
     }
   });
 
-  return { inserted, duplicates, skipped, skippedReasons };
+  return { inserted, duplicates, skipped, skippedReasons, feesUpdated };
 };
 
 export const deleteExecutionsForTrades = (accountId: string, executionIds: string[]): void => {

@@ -5,7 +5,9 @@ import { MonetaryValue } from "./privacy";
 export function Pnl({
   value,
   className,
-  currency = "USD",
+  // LOCAL PATCH (FinCAS): VND, as `fmtMoney`. Upstream's "USD" put a dollar sign on
+  // every trade page's headline net while its Gross and Fees read in dong.
+  currency = "VND",
 }: {
   value: number;
   className?: string;

@@ -23,7 +23,7 @@ export interface HourBucket {
 export function TimeHeatmap({
   hours,
   height = 300,
-  currency = "USD",
+  currency = "VND",
 }: {
   hours: HourBucket[];
   height?: number;
