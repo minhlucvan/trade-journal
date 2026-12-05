@@ -9,20 +9,18 @@
  * equity, drawdown and rolling-20 curves, net by year and by recent month, and the pairwise
  * correlations FinCAS already computed. It computes nothing but rebasing a curve to a common
  * start and picking which cell in a row is best. A figure FinCAS could not establish is "–".
+ *
+ * `view=portfolio` swaps the comparison for the portfolio builder (`./portfolio.tsx`): the same
+ * strategies and record combined into one book, its controls kept in the URL.
  */
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import * as echarts from "echarts/core";
-import { DataZoomComponent, LegendComponent } from "echarts/components";
-import type { EChartsOption } from "echarts";
 import { ArrowLeft, GitCompare, Plus, X } from "lucide-react";
 import { FilterBar } from "@/components/filter-bar";
-import { EChart } from "@/components/charts/echart";
-import { useVizTokens, type VizTokens } from "@/components/charts/tokens";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -30,12 +28,11 @@ import { acquireJson } from "@/lib/api-request";
 import { strategySlug } from "@/lib/strategy-slug";
 import { useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
-
-echarts.use([DataZoomComponent, LegendComponent]);
+import { Dot, full, LinesChart, m, pct, Section, Seg, tone, x2, type Line, type N } from "./parts";
+import { BUILDER_KEYS, PortfolioBuilder, type BuilderState } from "./portfolio";
 
 // ── the slice of the strategy document this page reads ───────────────────────
 
-type N = number | null;
 interface Series {
   net: number;
   sessions: number;
@@ -102,23 +99,6 @@ const SOURCES = [
 type SourceKey = (typeof SOURCES)[number]["key"];
 const MAX = 8;
 
-// ── formatting (same rules as the strategy dashboard) ───────────────────────
-
-const sign = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "");
-const m = (v: N | undefined, signed = true) => {
-  if (v == null || !Number.isFinite(v)) return "–";
-  const a = Math.abs(v);
-  const s = signed ? sign(v) : v < 0 ? "−" : "";
-  if (a >= 1e9) return `${s}${(a / 1e9).toFixed(2)}B`;
-  if (a >= 1e6) return `${s}${(a / 1e6).toFixed(a >= 1e8 ? 0 : 1)}M`;
-  if (a >= 1e3) return `${s}${Math.round(a / 1e3)}k`;
-  return `${s}${Math.round(a)}`;
-};
-const full = (v: N | undefined) =>
-  v == null ? "–" : `${sign(v)}${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
-const pct = (v: N | undefined, d = 0) => (v == null ? "–" : `${(v * 100).toFixed(d)}%`);
-const x2 = (v: N | undefined) => (v == null ? "–" : v.toFixed(2));
-const tone = (v: N | undefined) => (v == null || v === 0 ? "" : v > 0 ? "text-profit" : "text-loss");
 
 // ── data ─────────────────────────────────────────────────────────────────────
 
@@ -170,12 +150,28 @@ function Compare() {
   const docs = useDocs(selected);
   const [picker, setPicker] = useState(false);
 
-  const go = (next: { ids?: string[]; src?: SourceKey }) => {
-    const q = new URLSearchParams();
+  const view = params.get("view") === "portfolio" ? "portfolio" : "compare";
+  const builder = Object.fromEntries(BUILDER_KEYS.map((k) => [k, params.get(k)])) as unknown as BuilderState;
+
+  /** Every other parameter (the view, the builder's controls) is kept as it is. */
+  const go = (next: { ids?: string[]; src?: SourceKey; view?: "compare" | "portfolio"; builder?: Partial<BuilderState> }) => {
+    const q = new URLSearchParams(params.toString());
     const nextIds = next.ids ?? ids;
     if (nextIds.length) q.set("ids", nextIds.join(","));
+    else q.delete("ids");
+    if (next.ids) {
+      // Per-strategy lists follow the strategies they were typed for.
+      for (const key of ["w", "n"] as const) {
+        const old = (params.get(key) ?? "").split(",");
+        if (params.get(key)) q.set(key, next.ids.map((id) => old[ids.indexOf(id)] ?? "").join(","));
+      }
+    }
     q.set("src", next.src ?? src);
-    if (accounts) q.set("accounts", accounts);
+    if (next.view) q.set("view", next.view);
+    for (const [k, v] of Object.entries(next.builder ?? {})) {
+      if (v == null || v === "") q.delete(k);
+      else q.set(k, v);
+    }
     router.replace(`/playbooks/compare?${q.toString()}`, { scroll: false });
   };
   const keep = accounts ? `?accounts=${encodeURIComponent(accounts)}` : "";
@@ -214,8 +210,16 @@ function Compare() {
               <Plus /> Add
             </Button>
           )}
-          <div className="ml-auto flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">Record</span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Seg
+              value={view}
+              onChange={(v) => go({ view: v })}
+              options={[
+                { key: "compare", label: "Side by side" },
+                { key: "portfolio", label: "Portfolio" },
+              ]}
+            />
+            <span className="ml-2 text-xs text-muted-foreground">Record</span>
             <Seg value={src} onChange={(v) => go({ src: v })} options={SOURCES.map((x) => ({ key: x.key, label: x.label }))} />
           </div>
         </div>
@@ -249,7 +253,16 @@ function Compare() {
           </div>
         )}
 
-        {withData.length > 0 && (
+        {view === "portfolio" && selected.length > 0 && (
+          <PortfolioBuilder
+            strategies={selected.map((p, i) => ({ id: p.id, name: p.name, color: i }))}
+            src={src}
+            state={builder}
+            onChange={(patch) => go({ builder: patch })}
+          />
+        )}
+
+        {view === "compare" && withData.length > 0 && (
           <>
             <Section title="Side by side" sub="The best value in each row is highlighted. Hover a column header for the record's span.">
               <StatTable cols={withData.map((c) => ({ ...c, s: c.s! }))} src={src} />
@@ -301,47 +314,6 @@ function Compare() {
 }
 
 // ── building blocks ──────────────────────────────────────────────────────────
-
-function Section({ title, sub, children, right }: { title: string; sub?: string; children: React.ReactNode; right?: React.ReactNode }) {
-  return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0 pb-2">
-        <div>
-          <CardTitle className="text-base font-semibold text-foreground">{title}</CardTitle>
-          {sub && <p className="mt-0.5 text-xs text-muted-foreground">{sub}</p>}
-        </div>
-        {right}
-      </CardHeader>
-      <CardContent className="space-y-3">{children}</CardContent>
-    </Card>
-  );
-}
-
-function Seg<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { key: T; label: string }[] }) {
-  return (
-    <div className="flex flex-wrap overflow-hidden rounded-md border text-xs">
-      {options.map((o) => (
-        <button
-          key={o.key}
-          onClick={() => onChange(o.key)}
-          className={cn("px-2.5 py-1", value === o.key ? "bg-primary text-primary-foreground" : "hover:bg-muted")}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function useColor(i: number) {
-  const t = useVizTokens();
-  return t ? t.series[i % t.series.length] : "currentColor";
-}
-
-function Dot({ i }: { i: number }) {
-  const c = useColor(i);
-  return <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: c }} />;
-}
 
 function Chip({ color, name, href, onRemove }: { color: number; name: string; href: string; onRemove: () => void }) {
   return (
@@ -444,65 +416,6 @@ function StatTable({ cols, src }: { cols: Col[]; src: SourceKey }) {
 }
 
 // ── charts ───────────────────────────────────────────────────────────────────
-
-const axisCommon = (t: VizTokens) => ({
-  axisLine: { lineStyle: { color: t.baseline } },
-  axisLabel: { color: t.inkMuted, fontSize: 10 },
-  splitLine: { lineStyle: { color: t.gridline } },
-});
-const tooltipCommon = (t: VizTokens) => ({
-  backgroundColor: t.card,
-  borderColor: t.border,
-  textStyle: { color: t.foreground, fontSize: 12 },
-});
-
-type Line = { name: string; color: number; data: [string, number][] };
-
-function LinesChart({ series, height = 300, zeroLine = false, area = false, legend = true }: { series: Line[]; height?: number; zeroLine?: boolean; area?: boolean; legend?: boolean }) {
-  const t = useVizTokens();
-  const option = useMemo<EChartsOption | null>(() => {
-    if (!t) return null;
-    const longest = Math.max(0, ...series.map((s) => s.data.length));
-    const zoom = longest > 160;
-    return {
-      tooltip: {
-        trigger: "axis",
-        ...tooltipCommon(t),
-        valueFormatter: (v) => full(Number(v)),
-      },
-      legend: legend ? { top: 0, textStyle: { color: t.inkMuted, fontSize: 11 }, type: "scroll" } : undefined,
-      grid: { left: 60, right: 14, top: legend ? 30 : 10, bottom: zoom ? 44 : 24 },
-      xAxis: { type: "time", ...axisCommon(t) },
-      yAxis: {
-        type: "value",
-        scale: !zeroLine,
-        ...axisCommon(t),
-        axisLabel: { color: t.inkMuted, fontSize: 10, formatter: (v: number) => m(v, false) },
-      },
-      dataZoom: zoom
-        ? [
-            { type: "inside" },
-            { type: "slider", height: 14, bottom: 4, textStyle: { color: t.inkMuted } },
-          ]
-        : undefined,
-      series: series.map((s) => {
-        const c = t.series[s.color % t.series.length];
-        return {
-          name: s.name,
-          type: "line" as const,
-          data: s.data,
-          showSymbol: false,
-          lineStyle: { color: c, width: 1.6 },
-          itemStyle: { color: c },
-          areaStyle: area ? { color: c, opacity: 0.12 } : undefined,
-          connectNulls: true,
-        };
-      }),
-    };
-  }, [series, t, zeroLine, area, legend]);
-  if (!option) return <div style={{ height }} />;
-  return <EChart option={option} height={height} />;
-}
 
 function EquitySection({ cols }: { cols: Col[] }) {
   const [mode, setMode] = useState<"full" | "common">("full");
