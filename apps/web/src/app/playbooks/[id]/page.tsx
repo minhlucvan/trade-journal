@@ -195,6 +195,10 @@ interface Doc {
   paper: Series | null;
   replay: Series | null;
   replay_forward: Series | null;
+  /** The replay history in two parts, before and from `replay_era_split` (FinCAS, 2023-01-01). */
+  replay_before?: Series | null;
+  replay_after?: Series | null;
+  replay_era_split?: string;
   trades: { replay: ReplayTrades | null; replay_250: ReplayTrades | null; live: LiveTrades | null; live_recent: Trip[] };
   tracking: {
     from: string;
@@ -321,6 +325,8 @@ const SOURCES = [
   { key: "live", label: "Live", note: "venue fills, net of fees, as traded" },
   { key: "paper", label: "Paper", note: "desk paper, live fills removed, net of fees" },
   { key: "replay", label: "Replay", note: "nightly replay since 2018, per contract, net" },
+  { key: "replay_before", label: "Replay to 2022", note: "the replay before 2023-01-01, per contract, net" },
+  { key: "replay_after", label: "Replay 2023 on", note: "the replay from 2023-01-01 on, per contract, net" },
   { key: "replay_forward", label: "Replay fwd", note: "replay from 2026-12-03 on, per contract" },
 ] as const;
 type SourceKey = (typeof SOURCES)[number]["key"];

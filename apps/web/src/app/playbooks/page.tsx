@@ -59,6 +59,20 @@ interface SideStats {
   currency: string;
 }
 
+/** One part of a strategy's replay history (libs/journalexport/replay.py `eras`). */
+interface Era {
+  from: string;
+  to: string;
+  sessions: number;
+  traded: number;
+  net: number;
+  per_traded: number;
+  won: number;
+  t: number | null;
+  months: number;
+  months_positive: number;
+}
+
 interface Strategy {
   status: string;
   description: string;
@@ -75,6 +89,7 @@ interface Strategy {
     consistent: boolean;
     why_not: string[];
   } | null;
+  eras?: { split: string; before: Era | null; after: Era | null } | null;
   frozen: {
     id: string;
     frozen: string;
@@ -97,6 +112,7 @@ interface Strategy {
 interface Board {
   generated_at: string;
   basis: string;
+  era_split?: string;
   strategies: Record<string, Strategy>;
 }
 
@@ -206,6 +222,7 @@ function Playbooks() {
           <TabsList>
             <TabsTrigger value="cards">Cards</TabsTrigger>
             <TabsTrigger value="table">Table</TabsTrigger>
+            <TabsTrigger value="eras">Two eras</TabsTrigger>
           </TabsList>
           <div className="flex flex-wrap gap-1">
             {[{ key: "all", label: "All" }, ...GROUPS].map((g) => (
@@ -260,6 +277,10 @@ function Playbooks() {
 
         <TabsContent value="table">
           <BoardTable rows={visible} />
+        </TabsContent>
+
+        <TabsContent value="eras">
+          <EraTable rows={visible} split={board?.era_split} />
         </TabsContent>
       </Tabs>
 
@@ -355,6 +376,8 @@ function StrategyCard({
         )}
 
         {s?.consistency && <ConsistencyLine c={s.consistency} />}
+
+        {s?.eras && (s.eras.before || s.eras.after) && <EraPanels eras={s.eras} />}
 
         {s?.forward && <ForwardPanel strategy={s} />}
 
@@ -601,5 +624,181 @@ function ConsistencyLine({ c }: { c: NonNullable<Strategy["consistency"]> }) {
       {c.months_positive != null && <> · {pct(c.months_positive)} months up</>}
       {!c.consistent && c.why_not.length > 0 && <div className="mt-0.5 opacity-80">{c.why_not.join(" · ")}</div>}
     </div>
+  );
+}
+
+const yearOf = (split: string | undefined) => (split ?? "2023-01-01").slice(0, 4);
+/** Which part of its replay history a strategy made money in. */
+const eraVerdict = (e: NonNullable<Strategy["eras"]>): { label: string; cls: string } => {
+  const b = e.before ? e.before.net > 0 : null;
+  const a = e.after ? e.after.net > 0 : null;
+  const y = yearOf(e.split);
+  if (b == null && a == null) return { label: "no history", cls: "text-muted-foreground" };
+  if (b == null) return { label: a ? `new, up from ${y}` : `new, down from ${y}`, cls: a ? "text-profit" : "text-loss" };
+  if (a == null) return { label: `no trade from ${y}`, cls: "text-muted-foreground" };
+  if (b && a) return { label: "both parts up", cls: "text-profit" };
+  if (b && !a) return { label: `up only before ${y}`, cls: "text-amber-700 dark:text-amber-300" };
+  if (!b && a) return { label: `up only from ${y}`, cls: "text-amber-700 dark:text-amber-300" };
+  return { label: "both parts down", cls: "text-loss" };
+};
+
+/** The replay history in two parts, before and from the split: the same replay, summed apart. */
+function EraPanels({ eras }: { eras: NonNullable<Strategy["eras"]> }) {
+  const y = yearOf(eras.split);
+  const part = (label: string, e: Era | null) => (
+    <div className="rounded-lg border bg-muted/30 p-2" title={e ? `${e.from} to ${e.to}` : undefined}>
+      <div className="text-xs font-medium text-muted-foreground">{label}</div>
+      {e ? (
+        <>
+          <div className={cn("mt-1 text-base font-semibold tabular-nums", tone(e.net))}>{num(e.net)}</div>
+          <dl className="mt-1 grid grid-cols-2 gap-x-2 text-xs">
+            <dt className="text-muted-foreground">sessions</dt>
+            <dd className="text-right tabular-nums">
+              {e.traded} · {pct(e.won)} up
+            </dd>
+            <dt className="text-muted-foreground">per session</dt>
+            <dd className={cn("text-right tabular-nums", tone(e.per_traded))}>{num(e.per_traded)}</dd>
+            <dt className="text-muted-foreground">t</dt>
+            <dd className="text-right tabular-nums">{e.t ?? "–"}</dd>
+            <dt className="text-muted-foreground">months up</dt>
+            <dd className="text-right tabular-nums">
+              {pct(e.months_positive)} of {e.months}
+            </dd>
+          </dl>
+        </>
+      ) : (
+        <div className="mt-1 text-xs text-muted-foreground">no replayed trade</div>
+      )}
+    </div>
+  );
+  const v = eraVerdict(eras);
+  return (
+    <div>
+      <div className="mb-1 flex items-baseline justify-between text-xs">
+        <span className="text-muted-foreground">Replay history in two parts · per contract, net of fees</span>
+        <span className={cn("font-medium", v.cls)}>{v.label}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {part(`Before ${y}`, eras.before)}
+        {part(`${y} on`, eras.after)}
+      </div>
+    </div>
+  );
+}
+
+type EraSort = "name" | "bNet" | "bT" | "aNet" | "aT" | "aPer";
+
+/** Every strategy's replay history side by side in its two parts. */
+function EraTable({
+  rows,
+  split,
+}: {
+  rows: { playbook: Playbook; strategy: Strategy | undefined }[];
+  split: string | undefined;
+}) {
+  const [sort, setSort] = useState<EraSort>("aNet");
+  const y = yearOf(split);
+  const value = (r: (typeof rows)[number]): number | string => {
+    const e = r.strategy?.eras;
+    switch (sort) {
+      case "name":
+        return r.playbook.name;
+      case "bNet":
+        return e?.before?.net ?? -Infinity;
+      case "bT":
+        return e?.before?.t ?? -Infinity;
+      case "aNet":
+        return e?.after?.net ?? -Infinity;
+      case "aT":
+        return e?.after?.t ?? -Infinity;
+      case "aPer":
+        return e?.after?.per_traded ?? -Infinity;
+    }
+  };
+  const sorted = rows
+    .filter((r) => r.strategy?.eras && (r.strategy.eras.before || r.strategy.eras.after))
+    .sort((a, b) => {
+      const x = value(a),
+        z = value(b);
+      return typeof x === "string" ? x.localeCompare(z as string) : (z as number) - (x as number);
+    });
+  const without = rows.length - sorted.length;
+  const head = (key: EraSort, label: string) => (
+    <TableHead
+      className={cn("cursor-pointer whitespace-nowrap text-right", sort === key && "text-foreground")}
+      onClick={() => setSort(key)}
+    >
+      {label}
+      {sort === key ? " ↓" : ""}
+    </TableHead>
+  );
+  const cells = (e: Era | null) =>
+    e ? (
+      <>
+        <TableCell className="text-right tabular-nums">{e.traded}</TableCell>
+        <TableCell className={cn("text-right tabular-nums", tone(e.net))}>{num(e.net)}</TableCell>
+        <TableCell className={cn("text-right tabular-nums", tone(e.per_traded))}>{num(e.per_traded)}</TableCell>
+        <TableCell className="text-right tabular-nums">{e.t ?? "–"}</TableCell>
+        <TableCell className="text-right tabular-nums">{pct(e.months_positive)}</TableCell>
+      </>
+    ) : (
+      <TableCell colSpan={5} className="text-center text-muted-foreground">
+        –
+      </TableCell>
+    );
+  return (
+    <Card className="mt-3">
+      <CardContent className="p-0">
+        <p className="border-b px-4 py-2 text-xs text-muted-foreground">
+          Each strategy&apos;s nightly-replay history, one contract, net of the paper broker&apos;s fees, summed
+          apart before {y} and from {y} on. t is of the mean over every session of the part. The split is a way
+          to read the record, not a finding: a replay is not execution.
+          {without > 0 && ` ${without} playbook${without > 1 ? "s" : ""} in this filter have no replay history.`}
+        </p>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="cursor-pointer" onClick={() => setSort("name")}>
+                Strategy{sort === "name" ? " ↓" : ""}
+              </TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="whitespace-nowrap">Reading</TableHead>
+              <TableHead className="text-right whitespace-nowrap">Before {y} · sessions</TableHead>
+              {head("bNet", "net")}
+              <TableHead className="text-right whitespace-nowrap">/ session</TableHead>
+              {head("bT", "t")}
+              <TableHead className="text-right whitespace-nowrap">months up</TableHead>
+              <TableHead className="text-right whitespace-nowrap">{y} on · sessions</TableHead>
+              {head("aNet", "net")}
+              {head("aPer", "/ session")}
+              {head("aT", "t")}
+              <TableHead className="text-right whitespace-nowrap">months up</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {sorted.map(({ playbook, strategy: s }) => {
+              const v = eraVerdict(s!.eras!);
+              return (
+                <TableRow key={playbook.id}>
+                  <TableCell className="whitespace-nowrap font-medium">
+                    <DetailLink id={playbook.id} className="hover:underline">
+                      {playbook.name}
+                    </DetailLink>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="secondary" className="whitespace-nowrap">
+                      {s!.status}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className={cn("whitespace-nowrap text-xs font-medium", v.cls)}>{v.label}</TableCell>
+                  {cells(s!.eras!.before)}
+                  {cells(s!.eras!.after)}
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
   );
 }
