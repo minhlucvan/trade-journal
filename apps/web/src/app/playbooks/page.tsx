@@ -20,7 +20,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
-import { ChevronRight, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, ExternalLink, GitCompare, Plus, Trash2 } from "lucide-react";
 import { FilterBar } from "@/components/filter-bar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -143,6 +143,7 @@ export default function PlaybooksPage() {
 function Playbooks() {
   const { data, refresh } = useApi<{ playbooks: Playbook[] }>("/api/playbooks");
   const { data: board } = useApi<Board>("/strategies.json");
+  const params = useSearchParams();
   const [group, setGroup] = useState("all");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -186,10 +187,18 @@ function Playbooks() {
       <FilterBar
         title="Playbooks"
         actions={
-          <Button size="sm" onClick={() => setOpen(true)}>
-            <Plus />
-            New playbook
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button asChild size="sm" variant="outline">
+              <Link href={`/playbooks/compare${params.get("accounts") ? `?accounts=${encodeURIComponent(params.get("accounts")!)}` : ""}`}>
+                <GitCompare />
+                Compare
+              </Link>
+            </Button>
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <Plus />
+              New playbook
+            </Button>
+          </div>
         }
       />
       <Tabs defaultValue="cards" className="p-4">

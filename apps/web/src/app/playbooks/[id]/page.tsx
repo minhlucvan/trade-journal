@@ -17,11 +17,12 @@ import * as echarts from "echarts/core";
 import { ScatterChart } from "echarts/charts";
 import { DataZoomComponent, LegendComponent, MarkLineComponent } from "echarts/components";
 import type { EChartsOption } from "echarts";
-import { AlertTriangle, ArrowLeft, Copy, ExternalLink } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Copy, ExternalLink, GitCompare } from "lucide-react";
 import { FilterBar } from "@/components/filter-bar";
 import { EChart } from "@/components/charts/echart";
 import { useVizTokens, type VizTokens } from "@/components/charts/tokens";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -360,7 +361,7 @@ function Detail() {
         {list && !playbook && <p className="text-sm">This playbook does not exist (it may have been deleted).</p>}
         {playbook && (
           <>
-            <Header playbook={playbook} doc={doc} />
+            <Header playbook={playbook} doc={doc} keep={keep} />
             {error && !doc && (
               <Card>
                 <CardContent className="pt-6 text-sm text-muted-foreground">
@@ -491,9 +492,16 @@ function statusVariant(status: string | null | undefined) {
   return "secondary" as const;
 }
 
+/** The comparison page, opened on these playbooks (and the account filter, if any). */
+const compareHref = (ids: string[], keep: string) => {
+  const q = new URLSearchParams(keep.replace(/^\?/, ""));
+  q.set("ids", ids.join(","));
+  return `/playbooks/compare?${q.toString()}`;
+};
+
 // ── header ───────────────────────────────────────────────────────────────────
 
-function Header({ playbook, doc }: { playbook: Playbook; doc: Doc | null }) {
+function Header({ playbook, doc, keep }: { playbook: Playbook; doc: Doc | null; keep: string }) {
   const status = doc?.identity.status;
   const desc = (doc?.identity.description ?? playbook.description ?? "").replace(/^[A-Z ,]+ · /, "");
   return (
@@ -509,6 +517,11 @@ function Header({ playbook, doc }: { playbook: Playbook; doc: Doc | null }) {
         <span className="ml-auto text-xs text-muted-foreground">
           {playbook.tradeCount} journal trades{doc ? ` · FinCAS ${doc.generated_at}` : ""}
         </span>
+        <Button asChild size="sm" variant="outline" className="h-8">
+          <Link href={compareHref([playbook.id], keep)}>
+            <GitCompare /> Compare
+          </Link>
+        </Button>
       </div>
       {desc && <p className="max-w-4xl text-sm text-muted-foreground">{desc}</p>}
       {doc && doc.duplicates.length > 0 && (
