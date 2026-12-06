@@ -15,11 +15,19 @@ interface PatchNoteBody {
   format?: unknown;
 }
 
-/** LOCAL PATCH (FinCAS): one note, whole. */
-export const GET = handler(async (_request: Request, { params }: Params) => {
+/** LOCAL PATCH (FinCAS): one note, whole; `?lite=1` as in the listing (html/pdf body left out). */
+export const GET = handler(async (request: Request, { params }: Params) => {
   const { id } = await params;
   const note = db.select().from(notes).where(eq(notes.id, id)).get();
   if (!note) return bad("Note not found", 404);
+  if (new URL(request.url).searchParams.get("lite") === "1")
+    return ok({
+      note: {
+        ...note,
+        content: note.format === "markdown" ? note.content : "",
+        size: note.content.length,
+      },
+    });
   return ok({ note });
 });
 

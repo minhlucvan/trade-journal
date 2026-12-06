@@ -36,7 +36,8 @@ export function Markdown({ children, paper = false }: { children: string; paper?
             </div>
           ),
           a: ({ href, children }) =>
-            href?.startsWith("/trades/") ? (
+            href && (href.startsWith("/trades/") || /^\/notebook(\?|$)/.test(href)) ? (
+              // LOCAL PATCH (FinCAS): notebook links navigate in-app too.
               <Link href={href}>{children}</Link>
             ) : /^https?:\/\//i.test(href ?? "") ? (
               <a href={href} target="_blank" rel="noreferrer noopener">

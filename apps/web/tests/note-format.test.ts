@@ -42,3 +42,25 @@ describe("sandbox storage shim (FinCAS)", () => {
     expect(withSandboxShim("<p>x</p>").startsWith("<script>")).toBe(true);
   });
 });
+
+describe("open-note messages from a note frame (FinCAS)", () => {
+  it("accepts only {type, note?|tag?} with id-like values", async () => {
+    const { parseOpenNoteMessage } = await import("@/lib/note-format");
+    expect(parseOpenNoteMessage({ type: "fincas-open-note", note: "abc_123" })).toEqual({ note: "abc_123" });
+    expect(parseOpenNoteMessage({ type: "fincas-open-note", tag: "kb:hub-rounds" })).toEqual({ tag: "kb:hub-rounds" });
+    expect(parseOpenNoteMessage({ type: "fincas-open-note" })).toBeNull();
+    expect(parseOpenNoteMessage({ type: "other", note: "x" })).toBeNull();
+    expect(parseOpenNoteMessage({ type: "fincas-open-note", note: "x", href: "javascript:1" })).toBeNull();
+    expect(parseOpenNoteMessage({ type: "fincas-open-note", note: "<script>" })).toBeNull();
+    expect(parseOpenNoteMessage({ type: "fincas-open-note", note: 5 })).toBeNull();
+    expect(parseOpenNoteMessage("fincas-open-note")).toBeNull();
+    expect(parseOpenNoteMessage(null)).toBeNull();
+  });
+  it("the inline shim intercepts notebook links only inside a frame", async () => {
+    const { withSandboxShim } = await import("@/lib/note-format");
+    const html = withSandboxShim("<html><head></head></html>");
+    expect(html).toContain("fincas-open-note");
+    expect(html).toContain('u.pathname!=="/notebook"');
+    expect(html).toContain("window.parent===window");
+  });
+});

@@ -1,7 +1,8 @@
 "use client";
 import { OptionSelect } from "@/components/ui/option-select";
 
-import { Suspense, useMemo, useRef, useState, type DragEvent } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   ChevronDown,
@@ -9,6 +10,7 @@ import {
   Download,
   ExternalLink,
   FolderPlus,
+  Link2,
   Maximize2,
   Plus,
   Search,
@@ -26,7 +28,12 @@ import { ReviewExport } from "@/components/review-export";
 import { useAutosave } from "@/lib/use-autosave";
 import { postJson, useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
-import { formatForFilename, PDF_DATA_PREFIX, type NoteFormat } from "@/lib/note-format";
+import {
+  formatForFilename,
+  parseOpenNoteMessage,
+  PDF_DATA_PREFIX,
+  type NoteFormat,
+} from "@/lib/note-format";
 
 interface NoteRow {
   id: string;
@@ -97,9 +104,39 @@ export default function NotebookPage() {
 }
 
 function Notebook() {
-  const [folder, setFolder] = useState("all");
+  // LOCAL PATCH (FinCAS): the URL is the selection. `?note=<id>` opens a note, `?folder=<id>`
+  // the folder (`all` included, written whenever a person picks from the list), and
+  // `?tag=<tag>` resolves to the newest note carrying that tag, then becomes `?note=`.
+  // A `?note=` with no `folder` (a link from elsewhere) resolves to the note's own folder.
+  const params = useSearchParams();
+  const router = useRouter();
+  const urlNote = params.get("note");
+  const urlTag = params.get("tag");
+  const urlFolder = params.get("folder");
+  const folder = urlFolder ?? "all";
+  const selectedId = urlNote;
+  const go = (
+    next: { note?: string | null; folder?: string | null; tag?: string },
+    how: "push" | "replace" = "push",
+  ) => {
+    const q = new URLSearchParams();
+    if (next.tag) q.set("tag", next.tag);
+    else {
+      const n = next.note === undefined ? urlNote : next.note;
+      const f = next.folder === undefined ? urlFolder : next.folder;
+      if (n) q.set("note", n);
+      if (f) q.set("folder", f);
+    }
+    const qs = q.toString();
+    const url = qs ? `/notebook?${qs}` : "/notebook";
+    if (how === "push") router.push(url, { scroll: false });
+    else router.replace(url, { scroll: false });
+  };
+  const setFolder = (id: string) => go({ folder: id, note: null });
+  const setSelectedId = (id: string | null) => go({ note: id, folder });
+  const openLinked = (target: { note?: string; tag?: string }) =>
+    target.note ? go({ note: target.note, folder: null }) : target.tag && go({ tag: target.tag });
   const [search, setSearch] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [folderError, setFolderError] = useState("");
@@ -112,26 +149,60 @@ function Notebook() {
   const { data, refresh } = useApi<{ notes: NoteRow[]; folders: FolderRow[] }>(
     `/api/notes?folder=${folder}&q=${encodeURIComponent(search)}&lite=1`,
   );
-  const selected = data?.notes.find((note) => note.id === selectedId) ?? null;
+  const listed = data?.notes.find((note) => note.id === selectedId) ?? null;
+  // A note outside the current listing (another folder, filtered out by search) is fetched alone.
+  const lookup = useApi<{ note: NoteRow }>(
+    selectedId && data && !listed ? `/api/notes/${encodeURIComponent(selectedId)}?lite=1` : null,
+  );
+  const selected = listed ?? lookup.data?.note ?? null;
+  const notFound = Boolean(selectedId && data && !listed && lookup.error);
+  const tagLookup = useApi<{ notes: NoteRow[] }>(
+    urlTag ? `/api/notes?folder=all&tag=${encodeURIComponent(urlTag)}&lite=1` : null,
+  );
+  const tagMissing = Boolean(urlTag && tagLookup.data && tagLookup.data.notes.length === 0);
+  const tagError = urlTag ? tagLookup.error : null;
   const tree = useMemo(() => folderTree(data?.folders ?? []), [data?.folders]);
 
-  const selectFolder = (id: string) => {
-    setFolder(id);
-    if (id === "all") return;
-    // Open the path down to it.
-    const byId = new Map((data?.folders ?? []).map((f) => [f.id, f]));
+  useEffect(() => {
+    const first = urlTag ? tagLookup.data?.notes[0] : undefined;
+    if (first) go({ note: first.id, folder: null }, "replace");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlTag, tagLookup.data]);
+  useEffect(() => {
+    if (selectedId && urlFolder === null && selected && selected.id === selectedId)
+      go({ note: selectedId, folder: selected.folderId }, "replace");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, urlFolder, selected?.id]);
+  // Open the tree down to the current folder.
+  useEffect(() => {
+    if (folder === "all" || !data?.folders) return;
+    const byId = new Map(data.folders.map((f) => [f.id, f]));
     setExpanded((prev) => {
       const next = new Set(prev);
-      let cur = byId.get(id);
+      let cur = byId.get(folder);
       const guard = new Set<string>();
       while (cur && !guard.has(cur.id)) {
         guard.add(cur.id);
         next.add(cur.id);
         cur = cur.parentId ? byId.get(cur.parentId) : undefined;
       }
-      return next;
+      return next.size === prev.size ? prev : next;
     });
-  };
+  }, [folder, data?.folders]);
+  // Bring the selected folder and note into view (no movement when already visible).
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-folder-id="${CSS.escape(folder)}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+      if (selectedId)
+        document
+          .querySelector(`[data-note-id="${CSS.escape(selectedId)}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [folder, selectedId, data, expanded]);
+  const selectFolder = setFolder;
   const toggle = (id: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -226,8 +297,7 @@ function Notebook() {
         parentId: folderParent || null,
       });
       if (folderParent) setExpanded((prev) => new Set(prev).add(folderParent));
-      setFolder(result.id);
-      setSelectedId(null);
+      go({ folder: result.id, note: null });
       setSearch("");
       refresh();
       setFolderOpen(false);
@@ -345,7 +415,7 @@ function Notebook() {
       )}
       <div
         className="notebook-workspace relative"
-        data-note-open={Boolean(selected)}
+        data-note-open={Boolean(selectedId)}
         onDragOver={onDragOver}
         onDragLeave={(event) => {
           if (event.currentTarget === event.target) setDragging(false);
@@ -362,6 +432,7 @@ function Notebook() {
         )}
         <div className="notebook-folders min-w-0 space-y-0.5 overflow-y-auto border-r p-2">
           <button
+            data-folder-id="all"
             className={cn(
               "w-full rounded-md px-2.5 py-1.5 text-left text-sm",
               folder === "all"
@@ -434,6 +505,7 @@ function Notebook() {
           {data?.notes.map((note) => (
             <button
               key={note.id}
+              data-note-id={note.id}
               className={cn(
                 "block w-full border-b px-3 py-2.5 text-left hover:bg-accent/40",
                 selectedId === note.id && "bg-accent/60",
@@ -459,7 +531,7 @@ function Notebook() {
         </div>
 
         <div className="notebook-editor flex min-w-0 flex-col overflow-y-auto p-3 sm:p-4">
-          {selected && (
+          {selectedId && (
             <Button
               type="button"
               variant="ghost"
@@ -471,10 +543,29 @@ function Notebook() {
               Back to notes
             </Button>
           )}
-          {selected && selected.format && selected.format !== "markdown" ? (
-            <DocumentViewer key={selected.id} note={selected} onChanged={refresh} />
+          {urlTag && (tagMissing || tagError) ? (
+            <NotePlaceholder
+              title="No note found"
+              detail={tagError ? `Could not look up the tag "${urlTag}": ${tagError}` : `No note carries the tag "${urlTag}".`}
+            />
+          ) : urlTag ? (
+            <p className="py-24 text-center text-sm text-muted-foreground">Opening {urlTag}…</p>
+          ) : notFound ? (
+            <NotePlaceholder
+              title="Note not found"
+              detail={`There is no note with the id "${selectedId}". It may have been deleted or the link is wrong.`}
+            />
+          ) : selected && selected.format && selected.format !== "markdown" ? (
+            <DocumentViewer
+              key={selected.id}
+              note={selected}
+              onChanged={refresh}
+              onOpenLink={openLinked}
+            />
           ) : selected ? (
             <NoteEditor key={selected.id} note={selected} onChanged={refresh} />
+          ) : selectedId ? (
+            <p className="py-24 text-center text-sm text-muted-foreground">Opening note…</p>
           ) : (
             <p className="py-24 text-center text-sm text-muted-foreground">
               Select or create a note.
@@ -519,6 +610,7 @@ function NoteEditor({ note, onChanged }: { note: NoteRow; onChanged: () => void 
           >
             {mode === "preview" ? "Edit" : "Preview"}
           </Button>
+          <CopyLinkButton noteId={note.id} />
           <VoiceNote
             onPrepare={() => editor.current?.focus()}
             onText={(text) => {
@@ -601,6 +693,7 @@ function FolderBranch({
                   : "text-muted-foreground hover:bg-accent/60",
               )}
               style={{ paddingLeft: depth * 10 }}
+              data-folder-id={f.id}
             >
               {kids ? (
                 <button
@@ -657,9 +750,31 @@ function FolderBranch({
  * any frame sandboxed without it; it cannot widen what the header removes.
  * A PDF is not sandboxed: the browser's PDF viewer refuses a sandboxed frame.
  */
-function DocumentViewer({ note, onChanged }: { note: NoteRow; onChanged: () => void }) {
+function DocumentViewer({
+  note,
+  onChanged,
+  onOpenLink,
+}: {
+  note: NoteRow;
+  onChanged: () => void;
+  onOpenLink: (target: { note?: string; tag?: string }) => void;
+}) {
   const [title, setTitle] = useState(note.title);
   const frameBox = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const openRef = useRef(onOpenLink);
+  openRef.current = onOpenLink;
+  // A notebook link clicked inside the sandboxed document arrives as a message from THIS
+  // frame (the shim in lib/note-format.ts); nothing else, and no other shape, is acted on.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      const target = parseOpenNoteMessage(event.data);
+      if (target) openRef.current(target);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
   const { save, status } = useAutosave(`/api/notes/${note.id}`, "PATCH", onChanged);
   const raw = `/api/notes/${note.id}/raw`;
   // Reload the frame when the document changes, not when the title does.
@@ -693,6 +808,7 @@ function DocumentViewer({ note, onChanged }: { note: NoteRow; onChanged: () => v
           <Maximize2 />
           Full screen
         </Button>
+        <CopyLinkButton noteId={note.id} />
         <Button asChild variant="outline" size="sm">
           <a href={raw} target="_blank" rel="noreferrer">
             <ExternalLink />
@@ -730,6 +846,7 @@ function DocumentViewer({ note, onChanged }: { note: NoteRow; onChanged: () => v
         ) : (
           <iframe
             key={src}
+            ref={frame}
             src={src}
             title={title || "HTML document"}
             sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
@@ -739,5 +856,65 @@ function DocumentViewer({ note, onChanged }: { note: NoteRow; onChanged: () => v
         )}
       </div>
     </div>
+  );
+}
+
+function NotePlaceholder({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div role="alert" className="mx-auto max-w-md py-24 text-center">
+      <p className="text-base font-semibold">{title}</p>
+      <p className="mt-2 text-sm text-muted-foreground">{detail}</p>
+    </div>
+  );
+}
+
+/** Clipboard over plain HTTP: the async API exists only in a secure context, so fall back. */
+const copyText = async (text: string): Promise<boolean> => {
+  try {
+    if (window.isSecureContext && navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through */
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
+};
+
+/** LOCAL PATCH (FinCAS): copies `<origin>/notebook?note=<id>`. */
+function CopyLinkButton({ noteId }: { noteId: string }) {
+  const [state, setState] = useState<"" | "copied" | "failed">("");
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={async () => {
+        const url = `${window.location.origin}/notebook?note=${encodeURIComponent(noteId)}`;
+        if (await copyText(url)) setState("copied");
+        else {
+          setState("failed");
+          window.prompt("Copy this link", url);
+        }
+        setTimeout(() => setState(""), 1800);
+      }}
+    >
+      <Link2 />
+      {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy link"}
+    </Button>
   );
 }
