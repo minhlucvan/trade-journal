@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db, notes } from "@/db";
 import { bad, handler, ok } from "@/server/api";
 import { nowIso } from "@/server/ids";
+import { contentProblem, isNoteFormat } from "@/lib/note-format";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -10,17 +11,36 @@ interface PatchNoteBody {
   content?: string;
   tags?: string[];
   folderId?: string;
+  /** LOCAL PATCH (FinCAS): "markdown" | "html" | "pdf"; omitted keeps the note's own. */
+  format?: unknown;
 }
+
+/** LOCAL PATCH (FinCAS): one note, whole. */
+export const GET = handler(async (_request: Request, { params }: Params) => {
+  const { id } = await params;
+  const note = db.select().from(notes).where(eq(notes.id, id)).get();
+  if (!note) return bad("Note not found", 404);
+  return ok({ note });
+});
 
 export const PATCH = handler(async (request: Request, { params }: Params) => {
   const { id } = await params;
   const existing = db.select().from(notes).where(eq(notes.id, id)).get();
   if (!existing) return bad("Note not found", 404);
   const body = (await request.json()) as PatchNoteBody;
+  if (body.format !== undefined && body.format !== null && !isNoteFormat(body.format))
+    return bad('format must be "markdown", "html" or "pdf".');
+  const format = isNoteFormat(body.format) ? body.format : existing.format;
+  const content = body.content ?? existing.content;
+  if (body.content !== undefined || body.format !== undefined) {
+    const problem = isNoteFormat(format) ? contentProblem(format, content) : null;
+    if (problem) return bad(problem);
+  }
   db.update(notes)
     .set({
       title: body.title ?? existing.title,
-      content: body.content ?? existing.content,
+      content,
+      format,
       tagsJson: body.tags ? JSON.stringify(body.tags) : existing.tagsJson,
       folderId: body.folderId ?? existing.folderId,
       updatedAt: nowIso(),
@@ -29,6 +49,9 @@ export const PATCH = handler(async (request: Request, { params }: Params) => {
     .run();
   return ok({ updated: true });
 });
+
+/** LOCAL PATCH (FinCAS): POST is accepted as an alias of PATCH, for clients without PATCH. */
+export const POST = PATCH;
 
 export const DELETE = handler(async (_request: Request, { params }: Params) => {
   const { id } = await params;

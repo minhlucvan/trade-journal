@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS folders (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'user',
+  parent_id TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS notes (
   folder_id TEXT NOT NULL,
   title TEXT NOT NULL DEFAULT '',
   content TEXT NOT NULL DEFAULT '',
+  format TEXT NOT NULL DEFAULT 'markdown',
   tags_json TEXT,
   trade_key TEXT,
   day_date TEXT,

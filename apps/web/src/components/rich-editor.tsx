@@ -3,6 +3,9 @@ import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, FileText } from "lucide-react";
 import {
@@ -15,11 +18,17 @@ import { fieldClass } from "@/components/filter-fields";
 import { postJson, useApi } from "@/lib/use-api";
 import { formatInlineSelection, remarkRepairSpacedEmphasis } from "@/lib/note-formatting";
 import { tradeLinkLabel, tradeMarkdownLink, type LinkableTrade } from "@/lib/trade-links";
-export function Markdown({ children }: { children: string }) {
+/**
+ * LOCAL PATCH (FinCAS): `paper` sets the note in the firm's working-paper typography
+ * (serif body, booktabs tables; `.paper-markdown` in globals.css), and $…$ / $$…$$ render as
+ * KaTeX math. Raw HTML in Markdown stays escaped, as upstream.
+ */
+export function Markdown({ children, paper = false }: { children: string; paper?: boolean }) {
   return (
-    <div className="journal-markdown">
+    <div className={paper ? "journal-markdown paper-markdown" : "journal-markdown"}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkRepairSpacedEmphasis]}
+        remarkPlugins={[remarkGfm, remarkMath, remarkRepairSpacedEmphasis]}
+        rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]}
         components={{
           table: ({ children }) => (
             <div className="max-w-full overflow-x-auto">
@@ -29,6 +38,10 @@ export function Markdown({ children }: { children: string }) {
           a: ({ href, children }) =>
             href?.startsWith("/trades/") ? (
               <Link href={href}>{children}</Link>
+            ) : /^https?:\/\//i.test(href ?? "") ? (
+              <a href={href} target="_blank" rel="noreferrer noopener">
+                {children}
+              </a>
             ) : (
               <a href={href}>{children}</a>
             ),
@@ -70,6 +83,7 @@ export function RichEditor({
   onModeChange,
   showModeToggle = true,
   editorRef,
+  paper = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -79,6 +93,8 @@ export function RichEditor({
   onModeChange?: (mode: "preview" | "edit") => void;
   showModeToggle?: boolean;
   editorRef?: Ref<RichEditorHandle>;
+  /** LOCAL PATCH (FinCAS): preview in the working-paper typography. */
+  paper?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null),
     [localPreview, setLocalPreview] = useState(() =>
@@ -293,9 +309,13 @@ export function RichEditor({
         </div>
       )}
       {preview ? (
-        <div className="min-h-40 rounded-md border p-3">
-          <Markdown>{value || "Nothing written yet."}</Markdown>
-        </div>
+        paper ? (
+          <Markdown paper>{value || "Nothing written yet."}</Markdown>
+        ) : (
+          <div className="min-h-40 rounded-md border p-3">
+            <Markdown>{value || "Nothing written yet."}</Markdown>
+          </div>
+        )
       ) : (
         <textarea
           ref={ref}

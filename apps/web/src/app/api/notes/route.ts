@@ -2,6 +2,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { db, folders, notes } from "@/db";
 import { bad, handler, ok } from "@/server/api";
 import { newId, nowIso } from "@/server/ids";
+import { contentProblem, isNoteFormat } from "@/lib/note-format";
 
 export const GET = handler(async (request: Request) => {
   const url = new URL(request.url);
@@ -9,6 +10,9 @@ export const GET = handler(async (request: Request) => {
   const search = url.searchParams.get("q")?.toLowerCase();
   const tag = url.searchParams.get("tag");
   const sort = url.searchParams.get("sort") ?? "updated";
+  // LOCAL PATCH (FinCAS): `lite=1` leaves html/pdf bodies out (the UI fetches them per note
+  // through /api/notes/{id}/raw); `content` is "" for those and `size` states its length.
+  const lite = url.searchParams.get("lite") === "1";
 
   let rows =
     folderId && folderId !== "all"
@@ -18,7 +22,8 @@ export const GET = handler(async (request: Request) => {
   if (search) {
     rows = rows.filter(
       (row) =>
-        row.title.toLowerCase().includes(search) || row.content.toLowerCase().includes(search),
+        row.title.toLowerCase().includes(search) ||
+        (row.format !== "pdf" && row.content.toLowerCase().includes(search)),
     );
   }
   if (tag) {
@@ -39,7 +44,14 @@ export const GET = handler(async (request: Request) => {
   );
 
   const folderRows = db.select().from(folders).orderBy(asc(folders.createdAt)).all();
-  return ok({ notes: rows, folders: folderRows });
+  const out = lite
+    ? rows.map((row) =>
+        row.format === "markdown"
+          ? { ...row, size: row.content.length }
+          : { ...row, content: "", size: row.content.length },
+      )
+    : rows;
+  return ok({ notes: out, folders: folderRows });
 });
 
 interface CreateNoteBody {
@@ -49,10 +61,16 @@ interface CreateNoteBody {
   tags?: string[];
   tradeKey?: string;
   dayDate?: string;
+  format?: unknown;
 }
 
 export const POST = handler(async (request: Request) => {
   const body = (await request.json()) as CreateNoteBody;
+  if (body.format !== undefined && body.format !== null && !isNoteFormat(body.format))
+    return bad('format must be "markdown", "html" or "pdf".');
+  const format = isNoteFormat(body.format) ? body.format : "markdown";
+  const problem = contentProblem(format, body.content ?? "");
+  if (problem) return bad(problem);
   const id = newId();
   const now = nowIso();
   db.insert(notes)
@@ -61,6 +79,7 @@ export const POST = handler(async (request: Request) => {
       folderId: body.folderId ?? "my-notes",
       title: body.title ?? "",
       content: body.content ?? "",
+      format,
       tagsJson: body.tags ? JSON.stringify(body.tags) : null,
       tradeKey: body.tradeKey ?? null,
       dayDate: body.dayDate ?? null,

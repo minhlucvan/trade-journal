@@ -113,6 +113,8 @@ export const folders = sqliteTable("folders", {
   kind: text("kind", { enum: ["system", "user"] })
     .notNull()
     .default("user"),
+  /** LOCAL PATCH (FinCAS): nesting; null is top level. */
+  parentId: text("parent_id"),
   createdAt: text("created_at").notNull(),
 });
 
@@ -123,6 +125,8 @@ export const notes = sqliteTable(
     folderId: text("folder_id").notNull(),
     title: text("title").notNull().default(""),
     content: text("content").notNull().default(""),
+    /** LOCAL PATCH (FinCAS): "markdown" | "html" | "pdf" (lib/note-format.ts). */
+    format: text("format").notNull().default("markdown"),
     tagsJson: text("tags_json"),
     /** Optional anchors back into the journal. */
     tradeKey: text("trade_key"),

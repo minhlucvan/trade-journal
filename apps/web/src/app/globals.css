@@ -892,7 +892,7 @@ body.dashboard-is-dragging .journal-hover-card {
 }
 @media (min-width: 1280px) {
   .notebook-workspace {
-    grid-template-columns: 170px 240px minmax(0, 1fr);
+    grid-template-columns: 210px 260px minmax(0, 1fr);
   }
   .notebook-folders {
     display: block;
@@ -1343,4 +1343,167 @@ body.dashboard-is-dragging * {
 .journal-markdown img {
   max-width: 100%;
   border-radius: 6px;
+}
+
+/* LOCAL PATCH (FinCAS): Markdown notes in the firm's working-paper typography — the style of
+   docs/vn30f-book: a white sheet, serif body, booktabs tables. Light only, as the papers are. */
+.paper-markdown {
+  --paper-ink: #111111;
+  --paper-muted: #555555;
+  --paper-rule: #cfcfcf;
+  --paper-band: #f4f4f2;
+  --paper-link: #1d3f7a;
+  --paper-serif: "Source Serif 4", "Georgia", "Times New Roman", serif;
+  --paper-sans: "Source Sans 3", "Helvetica Neue", Arial, sans-serif;
+  --paper-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+  background: #ffffff;
+  color: var(--paper-ink);
+  font: 16.5px/1.6 var(--paper-serif);
+  padding: 40px clamp(18px, 5cqi, 56px) 56px;
+  border: 1px solid var(--paper-rule);
+  border-radius: 4px;
+  min-height: 10rem;
+  overflow-wrap: break-word;
+}
+.paper-markdown > :first-child {
+  margin-top: 0;
+}
+.paper-markdown h1,
+.paper-markdown h2,
+.paper-markdown h3,
+.paper-markdown h4 {
+  font-family: var(--paper-serif);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-wrap: balance;
+  color: var(--paper-ink);
+}
+.paper-markdown h1 {
+  font-size: clamp(26px, 4cqi, 34px);
+  line-height: 1.15;
+  text-align: center;
+  margin: 0 0 0.9em;
+}
+.paper-markdown h2 {
+  font-size: 21px;
+  line-height: 1.25;
+  margin: 1.6em 0 0.55em;
+}
+.paper-markdown h3 {
+  font-size: 17px;
+  font-style: italic;
+  margin: 1.3em 0 0.45em;
+}
+.paper-markdown h4 {
+  font-size: 16px;
+  margin: 1.1em 0 0.4em;
+}
+.paper-markdown p {
+  margin: 0 0 0.85em;
+  text-align: justify;
+  hyphens: auto;
+}
+.paper-markdown ul,
+.paper-markdown ol {
+  margin: 0 0 0.85em;
+  padding-left: 1.6em;
+}
+.paper-markdown li {
+  margin: 0.15em 0;
+}
+.paper-markdown li > p {
+  margin: 0;
+}
+.paper-markdown ul.contains-task-list {
+  list-style: none;
+  padding-left: 0.3em;
+}
+.paper-markdown li.task-list-item input[type="checkbox"] {
+  accent-color: var(--paper-ink);
+  margin: 0 0.5em 0 0;
+  vertical-align: -1px;
+}
+.paper-markdown b,
+.paper-markdown strong {
+  font-weight: 600;
+}
+.paper-markdown a {
+  color: var(--paper-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.paper-markdown blockquote {
+  border-left: 2px solid var(--paper-ink);
+  padding: 2px 0 2px 16px;
+  margin: 0 0 0.9em;
+  color: var(--paper-ink);
+  font-style: italic;
+}
+.paper-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--paper-rule);
+  margin: 1.6em 0;
+}
+.paper-markdown code {
+  font: 0.86em/1.4 var(--paper-mono);
+  background: var(--paper-band);
+  padding: 0.1em 0.3em;
+  border-radius: 2px;
+}
+.paper-markdown pre {
+  white-space: pre;
+  overflow-x: auto;
+  background: var(--paper-band);
+  border-top: 1px solid var(--paper-rule);
+  border-bottom: 1px solid var(--paper-rule);
+  border-radius: 0;
+  padding: 12px 14px;
+  margin: 0 0 1em;
+}
+.paper-markdown pre code {
+  background: none;
+  padding: 0;
+  font-size: 13px;
+}
+.paper-markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  font: 14px/1.35 var(--paper-sans);
+  font-variant-numeric: tabular-nums;
+  border-top: 1.5px solid var(--paper-ink);
+  border-bottom: 1.5px solid var(--paper-ink);
+  margin: 0.3em 0 1.1em;
+}
+.paper-markdown th,
+.paper-markdown td {
+  border: 0;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+.paper-markdown th {
+  font-weight: 600;
+  border-bottom: 1px solid var(--paper-ink);
+}
+.paper-markdown td {
+  font-family: var(--paper-mono);
+  font-size: 13px;
+}
+.paper-markdown td:first-child {
+  font-family: var(--paper-sans);
+  font-size: 14px;
+}
+.paper-markdown img {
+  max-width: 100%;
+  border-radius: 0;
+}
+.paper-markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+.notebook-doc-frame {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #ffffff;
 }

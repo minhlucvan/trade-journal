@@ -21,6 +21,16 @@ const createDb = () => {
   if (!executionColumns.some((column) => column.name === "import_metadata_json")) {
     sqlite.exec("ALTER TABLE executions ADD COLUMN import_metadata_json TEXT");
   }
+  // LOCAL PATCH (FinCAS): notebook formats and nested folders. Additive; every existing
+  // note reads as markdown and every existing folder as top level.
+  const noteColumns = sqlite.pragma("table_info(notes)") as { name: string }[];
+  if (!noteColumns.some((column) => column.name === "format")) {
+    sqlite.exec("ALTER TABLE notes ADD COLUMN format TEXT NOT NULL DEFAULT 'markdown'");
+  }
+  const folderColumns = sqlite.pragma("table_info(folders)") as { name: string }[];
+  if (!folderColumns.some((column) => column.name === "parent_id")) {
+    sqlite.exec("ALTER TABLE folders ADD COLUMN parent_id TEXT");
+  }
   // Materialize CSV bounds once so connection and range lookups never scan candle JSON.
   const csvColumns = sqlite.pragma("table_info(market_csv_datasets)") as { name: string }[];
   sqlite.transaction(() => {
