@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import type {
   CalendarMonth,
   DayStats,
@@ -12,7 +13,6 @@ import type {
 import { dayKeyOf, relativeDrawdownCurve } from "@luxalgo/journal-core";
 import { CalendarPnl } from "@/components/calendar-pnl";
 import { DailyBars } from "@/components/charts/daily-bars";
-import { EdgeRadar } from "@/components/charts/edge-radar";
 import { EquityArea } from "@/components/charts/equity-area";
 import { Gauge } from "@/components/charts/gauge";
 import { RelativeDrawdownBars } from "@/components/charts/relative-drawdown-bars";
@@ -77,16 +77,54 @@ export default function DashboardPage() {
   );
 }
 
+/**
+ * FinCAS: the Dashboard opens on the live account. "All accounts" adds ~25 paper books to two
+ * records of the same live trading (venue fills, and the trades reconstructed from the deal
+ * history), so its totals are a number the firm does not have. Choosing "All accounts" still
+ * shows them: the selector then sets `scope=all`, which this leaves alone.
+ */
+const DEFAULT_ACCOUNT = "FinCAS live (reconstructed)";
+
+interface AccountRow {
+  id: string;
+  name: string;
+  archivedAt: string | null;
+}
+
+/** True while the Dashboard is about to switch to the default account. */
+function useDefaultAccount(): boolean {
+  const router = useRouter();
+  const params = useSearchParams();
+  const explicit = params.has("accounts") || params.get("scope") === "all";
+  const { data, error } = useApi<{ accounts: AccountRow[] }>(
+    explicit ? null : "/api/accounts?summary=1",
+  );
+  const target = explicit
+    ? undefined
+    : data?.accounts.find((a) => a.name === DEFAULT_ACCOUNT && !a.archivedAt);
+  useEffect(() => {
+    if (!target) return;
+    const next = new URLSearchParams(params.toString());
+    next.set("accounts", target.id);
+    router.replace(`/?${next.toString()}`, { scroll: false });
+  }, [target, params, router]);
+  // No such account, or the list cannot be read: show what the URL asks for, never hang.
+  return !explicit && !error && (!data || Boolean(target));
+}
+
 function Dashboard() {
   const { query } = useFilters();
-  const { data, loading, error, refresh } = useApi<StatsPayload>(`/api/stats?${query}`);
+  const switching = useDefaultAccount();
+  const { data, loading, error, refresh } = useApi<StatsPayload>(
+    switching ? null : `/api/stats?${query}`,
+  );
 
   return (
     <>
       <FilterBar title="Dashboard" actions={<AddTradeDialog onSaved={refresh} />} />
       <DashboardContent
         data={data}
-        loading={loading}
+        loading={loading || switching}
         error={error}
         refresh={refresh}
         query={query}
@@ -126,7 +164,7 @@ function DashboardContent({
         </div>
       </div>
     );
-  const { metrics: m, edgeScore } = data;
+  const { metrics: m } = data;
 
   if (m.totalTrades === 0)
     return query ? (
@@ -324,51 +362,6 @@ function DashboardContent({
                     </span>
                     {" avg loss"}
                   </div>
-                </CardContent>
-              </Card>
-            ),
-          },
-          {
-            id: "widget-5",
-            label: "Edge Score",
-            size: "medium",
-            layoutGroup: "visuals",
-            content: (
-              <Card className="dashboard-visual-card h-full">
-                <CardHeader className="flex-row items-center justify-between">
-                  <div className="flex min-w-0 items-center gap-1">
-                    <CardTitle>Edge Score</CardTitle>
-                    <HelpHint heading="Edge Score">
-                      A 0–100 score combining win rate, profit factor, average win/loss, drawdown,
-                      recovery, and consistency. Requires at least five closed trades.
-                    </HelpHint>
-                  </div>
-                  <span className="text-2xl font-semibold tracking-tight tnum">
-                    {edgeScore.score === null ? (
-                      "–"
-                    ) : (
-                      <span className="text-brand">{edgeScore.score}</span>
-                    )}
-                    <span className="text-xs text-muted-foreground"> /100</span>
-                  </span>
-                </CardHeader>
-                <CardContent className="dashboard-visual-card-content">
-                  {edgeScore.score === null ? (
-                    <p className="py-8 text-center text-sm text-muted-foreground">
-                      Needs 5+ closed trades. The formula is open —{" "}
-                      <a
-                        className="underline"
-                        href="https://github.com/LuxAlgo/trade-journal/blob/main/docs/edge-score.md"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        read it
-                      </a>
-                      .
-                    </p>
-                  ) : (
-                    <EdgeRadar components={edgeScore.components} height="100%" />
-                  )}
                 </CardContent>
               </Card>
             ),

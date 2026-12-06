@@ -33,8 +33,15 @@ export function AccountSelector() {
 
   function selectAccount(id: string) {
     const next = new URLSearchParams(params.toString());
-    if (id === "all") next.delete("accounts");
-    else next.set("accounts", id);
+    // FinCAS: "all" is stated, not implied -- the Dashboard treats no account as "open on
+    // the live account", so an explicit choice of every account has to survive that.
+    if (id === "all") {
+      next.delete("accounts");
+      next.set("scope", "all");
+    } else {
+      next.set("accounts", id);
+      next.delete("scope");
+    }
     router.replace(`${pathname}?${next.toString()}`, { scroll: false });
   }
 
