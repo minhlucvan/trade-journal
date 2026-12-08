@@ -6,4 +6,5 @@ export * from "./aggregate";
 export * from "./edge-score";
 export * from "./time";
 export * from "./analysis";
+export * from "./instrument";
 export * from "./adherence";

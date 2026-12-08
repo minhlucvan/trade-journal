@@ -1,6 +1,7 @@
 import type { AnnotatedTrade } from "./types";
 import { dailyStats, type DayStats } from "./equity";
 import { WEEKDAYS, dayKeyOf, hourOf, weekdayOf } from "./time";
+import { instrumentOf } from "./instrument";
 
 export interface BucketStats {
   key: string;
@@ -56,7 +57,7 @@ const groupInto = (
 };
 
 export const bySymbol = (trades: AnnotatedTrade[]): BucketStats[] =>
-  groupInto(trades, (t) => [t.symbol]);
+  groupInto(trades, (t) => [instrumentOf(t.symbol)]);
 
 export const byTag = (trades: AnnotatedTrade[]): BucketStats[] =>
   groupInto(trades, (t) => t.annotations?.tags ?? []);

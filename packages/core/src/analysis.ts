@@ -1,5 +1,6 @@
 import type { AnnotatedTrade } from "./types";
 import { dayKeyOf } from "./time";
+import { instrumentOf } from "./instrument";
 
 export const FILTER_KEYS = [
   "accounts",
@@ -185,7 +186,7 @@ export function dimensionKeys(t: AnnotatedTrade, dimension: Dimension, tz: strin
     case "playbook":
       return [t.annotations?.playbook ?? "Unassigned"];
     case "symbol":
-      return [t.symbol];
+      return [instrumentOf(t.symbol)];
     case "direction":
       return [t.direction];
     case "outcome":

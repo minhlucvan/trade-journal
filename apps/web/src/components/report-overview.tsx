@@ -140,8 +140,9 @@ export function ReportOverview({ query, filters }: { query: string; filters: Ana
       <p className="text-xs leading-relaxed text-muted-foreground">
         Weekday and hour use trade opening times. Overview trade counts include open positions; win
         rates use closed trades. Holding time requires a closed trade. Tags and mistakes can
-        overlap. By symbol shows the top 20 by net P&L; Breakdowns includes every symbol and
-        additional metrics for closed trades.
+        overlap. By symbol groups by instrument (sleeves and VN30F contract months roll into
+        VN30F1M; strategies are under playbooks) and shows the top 20 by net P&L; Breakdowns includes
+        every symbol and additional metrics for closed trades.
       </p>
     </div>
   );
