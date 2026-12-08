@@ -83,7 +83,8 @@ export default function DashboardPage() {
  * history), so its totals are a number the firm does not have. Choosing "All accounts" still
  * shows them: the selector then sets `scope=all`, which this leaves alone.
  */
-const DEFAULT_ACCOUNT = "FinCAS live (reconstructed)";
+// Renamed in place on 2026-12-08 (same account id) when the firm opened a second Entrade account.
+const DEFAULT_ACCOUNT = "FinCAS live (Entrade A)";
 
 interface AccountRow {
   id: string;
