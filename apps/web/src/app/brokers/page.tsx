@@ -8,11 +8,17 @@
  * reconciler's own venue files every two minutes in session (workers/firm_desk/broker_board)
  * -- the page never asks a broker anything, so it is exactly as fresh as the reconciler's
  * last write and says so. Equity includes deposits and withdrawals; realised P&L does not.
+ *
+ * Tabs (2026-12-08): one per declared account (A, B) and a Total. The total is computed by
+ * FinCAS (libs/journalexport/brokers.py), never here: live accounts only, an account with no
+ * record is named as missing rather than counted as zero, and a field is summed only when every
+ * included account's record is for the same day.
  */
 import { Suspense } from "react";
 import { FilterBar } from "@/components/filter-bar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -87,10 +93,31 @@ interface Detail {
     by_month: { month: string; deals: number; net: number; won: number }[];
   };
 }
+interface Tab {
+  id: string;
+  label: string;
+  venue: string;
+  book: string;
+  status: "ok" | "no_data";
+  reason: string;
+}
+interface Total {
+  basis: string;
+  included: string[];
+  missing: { id: string; label: string; reason: string }[];
+  excluded: { venue: string; reason: string }[];
+  equity: number | null;
+  realized_today: number | null;
+  day: string | null;
+  notes: string[];
+  history: Day[];
+}
 interface Doc {
   generated_at: string;
   source: string;
   accounts: Account[];
+  tabs?: Tab[];
+  total?: Total;
 }
 
 const money = (v: number | null | undefined, signed = false) =>
@@ -123,14 +150,98 @@ function Brokers() {
               ? `No broker data yet (${error}).`
               : "Loading…"}
         </p>
-        {data?.accounts.length === 0 && (
+        {data && !data.tabs && data.accounts.length === 0 && (
           <p className="py-16 text-center text-sm text-muted-foreground">
             No broker account has written a venue record yet.
           </p>
         )}
-        {data?.accounts.map((a) => <AccountCard key={a.venue} account={a} />)}
+        {data && !data.tabs && data.accounts.map((a) => <AccountCard key={a.venue} account={a} />)}
+        {data?.tabs && <AccountTabs doc={data} tabs={data.tabs} />}
       </div>
     </div>
+  );
+}
+
+function AccountTabs({ doc, tabs }: { doc: Doc; tabs: Tab[] }) {
+  const byVenue = new Map(doc.accounts.map((a) => [a.venue, a]));
+  return (
+    <Tabs defaultValue={tabs[0]?.id ?? "total"}>
+      <TabsList>
+        {tabs.map((t) => (
+          <TabsTrigger key={t.id} value={t.id}>
+            {t.label}
+            {t.status !== "ok" && <span className="ml-1 text-xs text-muted-foreground">· no data</span>}
+          </TabsTrigger>
+        ))}
+        {doc.total && <TabsTrigger value="total">Total</TabsTrigger>}
+      </TabsList>
+      {tabs.map((t) => {
+        const a = byVenue.get(t.venue);
+        return (
+          <TabsContent key={t.id} value={t.id} className="space-y-2">
+            {t.book && (
+              <p className="text-xs text-muted-foreground">
+                {t.venue} · {t.book}
+              </p>
+            )}
+            {t.status === "ok" && a ? (
+              <AccountCard account={a} />
+            ) : (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base font-semibold text-foreground">{t.label} — no data</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-sm text-muted-foreground">{t.reason}</p>
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
+        );
+      })}
+      {doc.total && (
+        <TabsContent value="total">
+          <TotalCard total={doc.total} />
+        </TabsContent>
+      )}
+    </Tabs>
+  );
+}
+
+function TotalCard({ total: t }: { total: Total }) {
+  return (
+    <Card>
+      <CardHeader className="space-y-1">
+        <CardTitle className="text-base font-semibold text-foreground">Total — live accounts</CardTitle>
+        <p className="text-xs text-muted-foreground">
+          {t.basis} · included: {t.included.length ? t.included.join(", ") : "none"}
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {t.missing.length > 0 && (
+          <p className="rounded-md bg-amber-500/15 px-2 py-1 text-xs text-amber-700 dark:text-amber-300">
+            Not in the total (no data, not zero): {t.missing.map((m) => m.label).join(", ")}.
+          </p>
+        )}
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+          <Tile label="Equity (sum)" value={money(t.equity)} sub="VND · includes deposits" />
+          <Tile
+            label={`Realised ${t.day ?? ""}`}
+            value={money(t.realized_today, true)}
+            className={tone(t.realized_today)}
+          />
+          <Tile label="Accounts summed" value={String(t.included.length)} sub={t.excluded.length ? `${t.excluded.length} excluded` : ""} />
+        </div>
+        {t.notes.length > 0 && (
+          <ul className="list-disc pl-5 text-xs text-muted-foreground">
+            {t.notes.map((n, i) => (
+              <li key={i}>{n}</li>
+            ))}
+          </ul>
+        )}
+        <History days={t.history} currency="VND" />
+      </CardContent>
+    </Card>
   );
 }
 
