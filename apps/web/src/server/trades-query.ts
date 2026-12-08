@@ -1,7 +1,15 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
 import { matchesFilters, type AnalysisFilters, type AnnotatedTrade } from "@luxalgo/journal-core";
 import { getTimeZone, getMultipliers, getJournalDefaults } from "./settings";
-import { db, trades } from "@/db";
+import { accounts, db, trades } from "@/db";
+
+/**
+ * FinCAS: an archived account is out of every default view. Without an explicit account
+ * filter ("All accounts", reports, the tearsheet) its trades are not counted; naming the
+ * account still shows them, so nothing is lost and unarchiving brings it back.
+ */
+export const archivedAccountIds = (): string[] =>
+  db.select({ id: accounts.id }).from(accounts).where(isNotNull(accounts.archivedAt)).all().map((r) => r.id);
 
 export type TradeFilters = AnalysisFilters & { accountIds?: string[] };
 
@@ -83,12 +91,14 @@ export const queryTrades = (
     ?.split(",")
     .map((id) => id.trim())
     .filter(Boolean);
+  const archived = accountIds?.length ? [] : archivedAccountIds();
   const all = db
     .select()
     .from(trades)
     .where(
       and(
         accountIds?.length ? inArray(trades.accountId, accountIds) : undefined,
+        archived.length ? notInArray(trades.accountId, archived) : undefined,
         effective.playbookId ? eq(trades.playbookId, effective.playbookId) : undefined,
         effective.direction
           ? eq(trades.direction, effective.direction as "long" | "short")

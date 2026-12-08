@@ -44,6 +44,10 @@ export default function AccountsPage() {
 function Accounts() {
   const { data, refresh } = useApi<{ accounts: AccountRow[] }>("/api/accounts");
   const [syncing, setSyncing] = useState<string | null>(null);
+  // FinCAS: archived accounts are hidden unless asked for; they stay restorable.
+  const [showArchived, setShowArchived] = useState(false);
+  const archivedCount = data?.accounts.filter((a) => a.archivedAt).length ?? 0;
+  const shown = data?.accounts.filter((a) => showArchived || !a.archivedAt);
 
   const action = async <T = unknown,>(id: string, body: Record<string, unknown>) => {
     const result = await postJson<T>(`/api/accounts/${id}/actions`, body);
@@ -77,7 +81,14 @@ function Accounts() {
             No accounts yet — create one on the Import page.
           </p>
         )}
-        {data?.accounts.map((account) => (
+        {archivedCount > 0 && (
+          <div className="col-span-full text-xs text-muted-foreground">
+            <button type="button" className="underline" onClick={() => setShowArchived((v) => !v)}>
+              {showArchived ? "Hide" : "Show"} {archivedCount} archived account{archivedCount === 1 ? "" : "s"}
+            </button>
+          </div>
+        )}
+        {shown?.map((account) => (
           <Card key={account.id} className={account.archivedAt ? "opacity-60" : undefined}>
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
               <CardTitle className="min-w-0 flex-1 text-base font-semibold normal-case tracking-normal text-foreground">
@@ -212,7 +223,7 @@ function Accounts() {
                   variant="outline"
                   size="sm"
                   onClick={async () => {
-                    const others = data.accounts.filter((candidate) => candidate.id !== account.id);
+                    const others = (data?.accounts ?? []).filter((candidate) => candidate.id !== account.id);
                     if (others.length === 0) return alert("No other account to transfer into.");
                     const target = prompt(
                       `Transfer all data into which account?\n${others.map((candidate, index) => `${index + 1}. ${candidate.name}`).join("\n")}\n\nEnter a number:`,
