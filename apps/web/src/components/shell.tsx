@@ -20,6 +20,7 @@ import {
   Wallet,
   Landmark,
   Scale,
+  TrendingUp,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -40,6 +41,7 @@ const NAV = [
   { href: "/trades", label: "Trades", icon: ListOrdered },
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/portfolio", label: "Portfolio", icon: Scale }, // LOCAL PATCH (FinCAS): firm balance sheet + ALM
+  { href: "/stocks", label: "Stocks", icon: TrendingUp }, // LOCAL PATCH (FinCAS): the VN stock desk's open book (/stocks.json)
   { href: "/brokers", label: "Brokers", icon: Landmark }, // LOCAL PATCH (FinCAS): was Prop firms
   { href: "/notebook", label: "Notebook", icon: BookText },
   { href: "/playbooks", label: "Playbooks", icon: BookOpen },
@@ -159,7 +161,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       {NAV.map(({ href, label, icon }) => (
         <NavLink
           key={href}
-          href={href === "/brokers" || href === "/activity" || href === "/portfolio" ? href : filterQuery.size ? `${href}?${filterQuery}` : href}
+          href={href === "/brokers" || href === "/activity" || href === "/portfolio" || href === "/stocks" ? href : filterQuery.size ? `${href}?${filterQuery}` : href}
           label={label}
           icon={icon}
           collapsed={collapsed}
